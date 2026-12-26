@@ -576,6 +576,7 @@ pub struct TitleRow {
     pub header_wide: Bounds<Pixels>,
     /// Settings on Mac, sound on the other platforms.
     pub corner: Bounds<Pixels>,
+    pub rooms: Bounds<Pixels>,
 }
 
 #[must_use]
@@ -590,12 +591,13 @@ pub fn title_row(width: Pixels, buttons: TitleButtons) -> TitleRow {
         bounds_at(glyph_right + EQ_PAD - EQ_W, ROW_MID - EQ_H / 2., EQ_W, EQ_H)
     };
     let top = ROW_MID - HEADER_H / 2.;
-    let header = bounds_at(
-        name_x,
-        top,
-        f64::from(corner.left()) - 6. - name_x,
-        HEADER_H,
+    let rooms = bounds_at(
+        f64::from(corner.left()) - EQ_W,
+        ROW_MID - EQ_H / 2.,
+        EQ_W,
+        EQ_H,
     );
+    let header = bounds_at(name_x, top, f64::from(rooms.left()) - 6. - name_x, HEADER_H);
     TitleRow {
         header,
         header_wide: if cfg!(target_os = "macos") {
@@ -604,6 +606,7 @@ pub fn title_row(width: Pixels, buttons: TitleButtons) -> TitleRow {
             bounds_at(name_x, top, glyph_right - name_x, HEADER_H)
         },
         corner,
+        rooms,
     }
 }
 
@@ -894,7 +897,8 @@ mod tests {
             let row = title_row(width, buttons);
             prop_assert!(row.header.left() >= clear_of, "the name runs into the {buttons:?} buttons");
             let corner = row.corner;
-            prop_assert!(row.header.right() + px(6.) <= corner.left());
+            prop_assert!(row.header.right() + px(6.) <= row.rooms.left() + px(0.01));
+            prop_assert!(row.rooms.right() <= corner.left() + px(0.01));
             prop_assert!(corner.right() <= width);
             prop_assert!(row.header.size.width >= px(140.), "{w}: header {}", row.header.size.width);
             let ink_right = corner.left() + (corner.size.width + EQUALIZER_GLYPH) / 2.

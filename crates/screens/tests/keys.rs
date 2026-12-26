@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     Context, Decorations, Entity, FocusHandle, IntoElement, KeyUpEvent, Keystroke, Modifiers,
-    Render, TestAppContext, Tiling, VisualContext as _, VisualTestContext, Window,
+    Render, TestAppContext, Tiling, VisualContext as _, VisualTestContext, Window, point, px,
 };
 use sone_kit::{
     fixtures::Fixture,
@@ -149,7 +149,6 @@ fn settings_suspends_remote_keys_and_returns_to_the_sound_page(cx: &mut TestAppC
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn the_far_side_of_the_rescan_row_still_works(cx: &mut TestAppContext) {
-    use gpui::{point, px};
     let (log, cx) = open(cx, Fixture::Main);
     cx.simulate_resize(MIN_SIZE);
     tap(cx, "cmd-,");
@@ -203,7 +202,6 @@ fn the_menu_bar_switch_stays_aligned_in_a_single_row(cx: &mut TestAppContext) {
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn near_misses_beside_the_mac_volume_slider_do_nothing(cx: &mut TestAppContext) {
-    use gpui::{point, px};
     use sone_kit::{layout::tile_extra, shell::DEFAULT_SIZE, vm::Gesture};
     use sone_units::Volume;
 
@@ -383,4 +381,24 @@ fn close_button_closes_a_window_the_system_gives_none(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_click(close, Modifiers::none());
     assert_eq!(cx.windows().len(), 0);
+}
+
+#[gpui::test]
+fn one_click_on_a_chain_toggles_once(cx: &mut TestAppContext) {
+    for fixture in [Fixture::Main, Fixture::Grouped] {
+        let (log, cx) = open(cx, fixture);
+        let target = cx.debug_bounds("link-Kitchen").expect("a chain");
+        // The mark in the middle, then the larger target around it.
+        for at in [
+            target.center(),
+            target.bottom_left() + point(px(1.), px(-1.)),
+        ] {
+            cx.simulate_click(at, Modifiers::none());
+            let sent = log.take();
+            assert!(
+                matches!(sent.as_slice(), [Intent::ToggleMember(_)]),
+                "{fixture:?} at {at:?}: {sent:?}"
+            );
+        }
+    }
 }

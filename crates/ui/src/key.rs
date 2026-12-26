@@ -29,6 +29,8 @@ pub enum Kind {
     Raised,
     /// A key that stands back from the raised ones: only its icon until pointed at.
     Quiet,
+    /// A key over a face someone else draws.
+    Bare,
     Latch {
         on: bool,
     },
@@ -51,6 +53,7 @@ impl Kind {
             | Self::Latch { .. }
             | Self::Selected
             | Self::Accent
+            | Self::Bare
             | Self::Plate
             | Self::Ghost => px(12.),
         }
@@ -63,6 +66,7 @@ impl Kind {
             | Self::Latch { .. }
             | Self::Selected
             | Self::Accent
+            | Self::Bare
             | Self::Glyph { .. } => true,
             Self::Plate | Self::Ghost => false,
         }
@@ -77,6 +81,7 @@ impl Kind {
             | Self::Glyph { open: false } => true,
             Self::Latch { on: true }
             | Self::Accent
+            | Self::Bare
             | Self::Glyph { open: true }
             | Self::Plate
             | Self::Ghost => false,
@@ -400,6 +405,7 @@ impl Look {
         match self.kind {
             Kind::Raised
             | Kind::Quiet
+            | Kind::Bare
             | Kind::Selected
             | Kind::Latch { on: true }
             | Kind::Glyph { open: true } => theme.ink,
@@ -422,6 +428,7 @@ impl Look {
                 self.lifted(theme.key_hover_top, theme.key_hover_bot, theme)
             }
             Kind::Quiet
+            | Kind::Bare
             | Kind::Glyph { .. }
             | Kind::Latch { on: true }
             | Kind::Accent
@@ -455,7 +462,7 @@ impl Look {
             }
             Kind::Selected => raised(top, bot, ring(1.5, theme.sel), theme.key_hi),
             Kind::Latch { on: true } | Kind::Glyph { open: true } => self.pressed(theme),
-            Kind::Glyph { open: false } | Kind::Quiet => {
+            Kind::Glyph { open: false } | Kind::Quiet | Kind::Bare => {
                 Face::flat(gpui::transparent_black(), Vec::new())
             }
             Kind::Plate => Face::flat(theme.plate, vec![ring(1., theme.ink_4)]),
@@ -490,7 +497,7 @@ impl Look {
                 theme.glyph_down,
                 vec![inner(0., 1., 2., theme.display_inset_1)],
             ),
-            Kind::Plate | Kind::Ghost => self.resting(theme),
+            Kind::Bare | Kind::Plate | Kind::Ghost => self.resting(theme),
         }
     }
 }

@@ -204,7 +204,8 @@ fn the_menu_bar_switch_stays_aligned_in_a_single_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn near_misses_beside_the_mac_volume_slider_do_nothing(cx: &mut TestAppContext) {
     use gpui::{point, px};
-    use sone_kit::{layout::tile_extra, shell::DEFAULT_SIZE};
+    use sone_kit::{layout::tile_extra, shell::DEFAULT_SIZE, vm::Gesture};
+    use sone_units::Volume;
 
     // Match the extra height the app gives the room tiles, keeping the controls in place.
     let vm = Fixture::Main.vm();
@@ -233,7 +234,14 @@ fn near_misses_beside_the_mac_volume_slider_do_nothing(cx: &mut TestAppContext) 
     click(298., 19.);
     assert_eq!(log.take(), []);
     click(160., 259.);
-    assert_eq!(log.take(), [Intent::VolumeStep(VolumeStep(1))]);
+    assert_eq!(
+        log.take(),
+        [
+            Intent::Volume(Gesture::Begin),
+            Intent::Volume(Gesture::Set(Volume::clamped(50))),
+            Intent::Volume(Gesture::End),
+        ]
+    );
 }
 
 #[gpui::test]

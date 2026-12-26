@@ -204,9 +204,14 @@ fn the_menu_bar_switch_stays_aligned_in_a_single_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn near_misses_beside_the_mac_volume_slider_do_nothing(cx: &mut TestAppContext) {
     use gpui::{point, px};
+    use sone_kit::{layout::tile_extra, shell::DEFAULT_SIZE};
 
-    let (log, cx) = open(cx, Fixture::Main);
-    cx.simulate_resize(sone_kit::shell::DEFAULT_SIZE);
+    // Match the extra height the app gives the room tiles, keeping the controls in place.
+    let vm = Fixture::Main.vm();
+    let mut size = DEFAULT_SIZE;
+    size.height += tile_extra(size.width, vm.tray.len());
+    let (log, _, cx) = open_vm(cx, vm);
+    cx.simulate_resize(size);
     cx.run_until_parked();
     let mut click = |x, y| {
         cx.simulate_click(point(px(x), px(y)), Modifiers::none());
@@ -289,17 +294,17 @@ fn keys_work_after_focus_leaves_with(cx: &mut TestAppContext, tabs: usize, close
 
 #[gpui::test]
 fn keys_work_after_esc_closes_the_page_a_focused_key_was_on(cx: &mut TestAppContext) {
-    keys_work_after_focus_leaves_with(cx, 8, "escape");
+    keys_work_after_focus_leaves_with(cx, 9, "escape");
 }
 
 #[gpui::test]
 fn keys_work_after_s_closes_the_page_a_focused_fader_was_on(cx: &mut TestAppContext) {
-    keys_work_after_focus_leaves_with(cx, 6, "s");
+    keys_work_after_focus_leaves_with(cx, 7, "s");
 }
 
 #[gpui::test]
 fn keys_work_after_the_focused_key_is_disabled(cx: &mut TestAppContext) {
-    const TO_NEXT: usize = 9;
+    const TO_NEXT: usize = 10;
     let (log, view, cx) = open_vm(cx, Fixture::Main.vm());
     for _ in 0..TO_NEXT {
         cx.simulate_keystrokes("tab");

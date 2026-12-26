@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Bounds, Div, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, px, size,
+    IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Window, div, point, px,
+    size,
 };
 use sone_kit::{
     APP_NAME,
@@ -91,16 +91,15 @@ pub fn display(frame: &Frame, window: &Window) -> Div {
             #[cfg(target_os = "macos")]
             let face = face.children(back);
             let header = room_header(frame, current, &row, window);
-            let body = (frame.page().is_none() && frame.vm.rooms.is_none())
+            let body = frame
+                .page()
+                .is_none()
                 .then(|| body(frame).children(readout(frame, current, window)));
             let face = face.child(header).children(body);
-            if cfg!(target_os = "macos") {
-                face.child(rooms_key(frame, row.rooms))
-            } else if frame.at.inline_sound.is_some() {
-                face.child(rooms_key(frame, row.corner))
+            if cfg!(target_os = "macos") || frame.at.inline_sound.is_some() {
+                face
             } else {
-                face.child(rooms_key(frame, row.rooms))
-                    .child(equalizer(frame, current, row.corner))
+                face.child(equalizer(frame, current, row.corner))
             }
         }
     }
@@ -149,46 +148,14 @@ fn room_header(frame: &Frame, current: &Current, row: &TitleRow, window: &Window
         flags: &current.flags,
     }
     .draw(
-        if !cfg!(target_os = "macos") && frame.at.inline_sound.is_some() {
-            Bounds::new(
-                row.header.origin,
-                size(
-                    row.corner.left() - px(6.) - row.header.left(),
-                    row.header.size.height,
-                ),
-            )
+        if frame.at.inline_sound.is_some() {
+            row.header_wide
         } else {
             row.header
         },
         &frame.theme,
         window,
-        |name| {
-            let press = frame.emit.press(Intent::ToggleRooms);
-            div()
-                .id("rooms-title")
-                .min_w(px(0.))
-                .occlude()
-                .cursor_pointer()
-                .on_click(move |_, window, cx| press(window, cx))
-                .child(name)
-                .into_any_element()
-        },
     )
-}
-
-fn rooms_key(frame: &Frame, bounds: Bounds<Pixels>) -> AnyElement {
-    let open = frame.vm.rooms.is_some();
-    let key = Key::new("rooms", Kind::Glyph { open })
-        .icon(Icon::Link)
-        .icon_size(EQUALIZER_GLYPH)
-        .tooltip(if open {
-            "Close Rooms (Esc)"
-        } else {
-            "Rooms (G)"
-        })
-        .on_press(frame.emit.press(Intent::ToggleRooms))
-        .size_full();
-    place(div(), bounds).occlude().child(key).into_any_element()
 }
 
 fn readout(frame: &Frame, current: &Current, window: &Window) -> Vec<AnyElement> {
@@ -574,12 +541,7 @@ fn searching(frame: &Frame, search: Search, row: &TitleRow, window: &Window) -> 
     let body = body(frame).child(picture).child(message);
     vec![
         header
-            .draw(
-                row.header_wide,
-                theme,
-                window,
-                IntoElement::into_any_element,
-            )
+            .draw(row.header_wide, theme, window)
             .into_any_element(),
         body.into_any_element(),
     ]

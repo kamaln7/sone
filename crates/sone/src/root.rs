@@ -26,8 +26,10 @@ use crate::{
 
 pub struct Root {
     focus: FocusHandle,
+    #[cfg(target_os = "macos")]
+    _indicator: Subscription,
     content: Content,
-    #[cfg(target_os = "ios")]
+    #[cfg(target_vendor = "apple")]
     demo: Option<Box<crate::demo::Demo>>,
     timing: Timing,
     drawn: bool,
@@ -76,13 +78,34 @@ impl Root {
         };
         Self {
             focus,
+            // A hidden panel may never render. Use the same room as the panel, even in demo mode.
+            #[cfg(target_os = "macos")]
+            _indicator: cx.observe_self(|root, cx| {
+                if let Content::Live(live) = &root.content
+                    && !live.visible
+                    && status_icon::is_on(cx)
+                {
+                    status_icon::update(cx, root.vm().current.as_ref());
+                }
+            }),
             content,
-            #[cfg(target_os = "ios")]
+            #[cfg(target_vendor = "apple")]
             demo: None,
             timing,
             drawn: false,
             quit: None,
             settle: None,
+        }
+    }
+
+    fn vm(&self) -> Vm {
+        #[cfg(target_vendor = "apple")]
+        if let Some(demo) = &self.demo {
+            return demo.vm();
+        }
+        match &self.content {
+            Content::Fixture(vm) => vm.as_ref().clone(),
+            Content::Live(live) => present(&live.state, &live.overlay, &live.ui, &live.now()),
         }
     }
 
@@ -149,21 +172,13 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let live_vm = || match &self.content {
-            Content::Fixture(vm) => vm.as_ref().clone(),
-            Content::Live(live) => present(&live.state, &live.overlay, &live.ui, &live.now()),
-        };
-        #[cfg(not(target_os = "ios"))]
-        let vm = live_vm();
+        let vm = self.vm();
         #[cfg(target_os = "macos")]
         status_icon::update(cx, vm.current.as_ref());
+        #[cfg(target_vendor = "apple")]
+        let preview = self.demo.is_some();
         #[cfg(target_os = "ios")]
-        let vm = self
-            .demo
-            .as_deref()
-            .map_or_else(live_vm, crate::demo::Demo::vm);
-        #[cfg(target_os = "ios")]
-        let (preview, footer) = (self.demo.is_some(), self.footer(vm.phase, window, cx));
+        let footer = self.footer(vm.phase, window, cx);
         self.first_frame(window, cx);
         self.settle = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(SETTLE).await;
@@ -172,7 +187,7 @@ impl Render for Root {
         let root = cx.entity();
         let screen = Screen::new(vm, self.focus.clone(), move |intent, _window, cx| {
             root.update(cx, |root, cx| {
-                #[cfg(target_os = "ios")]
+                #[cfg(target_vendor = "apple")]
                 {
                     // A gesture queued just before leaving the demo must never reach a speaker.
                     if preview != root.demo.is_some() {
@@ -192,13 +207,33 @@ impl Render for Root {
             use gpui::{ParentElement as _, Styled as _, div};
             div().relative().size_full().child(screen).child(footer)
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(target_os = "macos")]
+        {
+            use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, div};
+            div()
+                .size_full()
+                .on_action(cx.listener(|root, _: &crate::ToggleDemo, _, cx| {
+                    root.toggle_demo(cx);
+                    crate::install_menu(cx, root.demo.is_some());
+                }))
+                .child(screen)
+        }
+        #[cfg(not(target_vendor = "apple"))]
         screen
     }
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(target_vendor = "apple")]
 impl Root {
+    fn toggle_demo(&mut self, cx: &mut Context<Self>) {
+        self.demo = self
+            .demo
+            .is_none()
+            .then(|| Box::new(crate::demo::Demo::new()));
+        cx.notify();
+    }
+
+    #[cfg(target_os = "ios")]
     fn footer(&self, phase: sone_kit::vm::Phase, window: &Window, cx: &Context<Self>) -> gpui::Div {
         use gpui::{
             InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
@@ -233,15 +268,12 @@ impl Root {
             let root = cx.entity();
             row = row.child(item("toggle-demo", label).text_color(theme.ink).on_click(
                 move |_, _, cx| {
-                    root.update(cx, |root, cx| {
-                        root.demo = (!preview).then(|| Box::new(crate::demo::Demo::new()));
-                        cx.notify();
-                    });
+                    root.update(cx, Self::toggle_demo);
                 },
             ));
         }
         row.child(item("privacy", "Privacy Policy").on_click(|_, _, cx| {
-            cx.open_url("https://github.com/markovejnovic/sone/blob/main/PRIVACY.md");
+            cx.open_url(crate::PRIVACY_URL);
         }))
     }
 }
@@ -446,13 +478,6 @@ impl Live {
     }
 
     fn arm(&mut self, cx: &Context<Root>) {
-        // A hidden window may never render. Refresh the status item on the
-        // same changes that can update the readout, including overlay expiry.
-        #[cfg(target_os = "macos")]
-        if !self.visible && status_icon::is_on(cx) {
-            let vm = present(&self.state, &self.overlay, &self.ui, &self.now());
-            status_icon::update(cx, vm.current.as_ref());
-        }
         let now = Instant::now();
         let next = [self.overlay.next_deadline(), self.ui.next_deadline(now)]
             .into_iter()

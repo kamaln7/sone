@@ -7,6 +7,9 @@
     reason = "GPUI has no status item, so AppKit is called directly"
 )]
 
+use std::cell::Cell;
+
+use block2::RcBlock;
 use gpui::{ActivationPolicy, AnyWindowHandle, App, AsyncApp, Window};
 use objc2::{
     DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -15,23 +18,29 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem,
-    NSNormalWindowLevel, NSStatusBar, NSStatusBarButton, NSStatusItem, NSStatusWindowLevel,
-    NSVariableStatusItemLength, NSWindow, NSWindowButton, NSWindowCollectionBehavior,
+    NSAnimatablePropertyContainer as _, NSAnimationContext, NSApplication, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSNormalWindowLevel, NSStatusBar,
+    NSStatusBarButton, NSStatusItem, NSStatusWindowLevel, NSVariableStatusItemLength, NSWindow,
+    NSWindowButton, NSWindowCollectionBehavior, NSWorkspace,
 };
-use objc2_foundation::{NSPoint, NSString, ns_string};
+use objc2_foundation::{NSPoint, NSProcessInfo, NSString, ns_string};
 
-use super::Event;
+use super::{Event, indicator::Indicator};
 use crate::{APP_NAME, mac};
+
+#[path = "dismiss.rs"]
+mod dismiss;
 
 pub struct Icon {
     item: Retained<NSStatusItem>,
+    indicator: Cell<Indicator>,
+    dismissal: Cell<Option<dismiss::Dismissal>>,
     // AppKit only keeps a weak reference to a control's target.
-    _target: Retained<Target>,
+    target: Retained<Target>,
 }
 
 impl Icon {
-    pub const ENTER_LABEL: Option<&'static str> = Some("Show in Menu Bar");
+    pub const SUPPORTED: bool = true;
 
     pub fn attach(window: &Window, cx: &mut App) -> Option<Self> {
         let (Some(mtm), Some(ns)) = (MainThreadMarker::new(), mac::ns_window(window)) else {
@@ -39,20 +48,20 @@ impl Icon {
             return None;
         };
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-        let target = Target::new(mtm, item.clone(), cx.to_async(), window.window_handle());
+        let target = Target::new(
+            mtm,
+            item.clone(),
+            ns.clone(),
+            cx.to_async(),
+            window.window_handle(),
+        );
         let Some(button) = item.button(mtm) else {
             log::warn!("the status item has no button");
             NSStatusBar::systemStatusBar().removeStatusItem(&item);
             return None;
         };
-        let name = NSString::from_str(APP_NAME);
-        match NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            ns_string!("hifispeaker.fill"),
-            Some(&name),
-        ) {
-            Some(image) => button.setImage(Some(&image)),
-            None => button.setTitle(&name),
-        }
+        let indicator = Indicator::default();
+        indicator.show(&button);
         // SAFETY: `Target` implements `clicked:` and outlives the button, both held by `Icon`.
         unsafe {
             button.setTarget(Some(&target));
@@ -63,11 +72,24 @@ impl Icon {
         cx.set_activation_policy(ActivationPolicy::Accessory);
         Some(Self {
             item,
-            _target: target,
+            target,
+            indicator: Cell::new(indicator),
+            dismissal: Cell::default(),
         })
     }
 
+    pub(super) fn update(&self, indicator: Indicator) {
+        if self.indicator.get() != indicator
+            && let Some(button) = self.item.button(self.target.mtm())
+        {
+            indicator.show(&button);
+            self.indicator.set(indicator);
+        }
+    }
+
     pub fn detach(&self, window: &Window, cx: &mut App) {
+        self.dismissal.take();
+        self.restore();
         NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
         if let Some(ns) = mac::ns_window(window) {
             dress(&ns, false);
@@ -80,27 +102,72 @@ impl Icon {
         self.anchor().map(|anchor| anchor.frame().origin)
     }
 
-    pub fn place(&self, window: &Window, cx: &mut App) {
+    pub fn show(&self, cx: &mut App) {
+        self.restore();
         stay_out_of_the_dock(cx);
-        if let (Some(anchor), Some(ns)) = (self.anchor(), mac::ns_window(window)) {
-            let top_left = under(&anchor, &ns);
-            move_window(cx, move || ns.setFrameTopLeftPoint(top_left));
+        let panel = self.target.ivars().panel.clone();
+        let top_left = self.anchor().map(|anchor| under(&anchor, &panel));
+        if !panel.isKeyWindow() {
+            self.dismissal.take();
+            self.dismissal
+                .set(Some(dismiss::Dismissal::new(&self.target)));
+        }
+        move_window(cx, move || {
+            if let Some(point) = top_left {
+                panel.setFrameTopLeftPoint(point);
+            }
+            let app = NSApplication::sharedApplication(panel.mtm());
+            if app.isHidden() {
+                app.unhideWithoutActivation();
+            }
+            panel.orderFrontRegardless();
+        });
+    }
+
+    /// Dismiss the panel, returning focus only if Sone took it.
+    pub fn hide(&self, _window: &Window, cx: &App) {
+        self.dismissal.take();
+        let ivars = self.target.ivars();
+        if ivars.hidden_at.get().is_some() || !ivars.panel.isVisible() {
+            return;
+        }
+        let started = NSProcessInfo::processInfo().systemUptime();
+        ivars.hidden_at.set(Some(started));
+        if cx.reduce_motion()
+            || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+        {
+            self.target.order_out();
+            return;
+        }
+        // Ignore clicks on the disappearing panel. A new click on the status
+        // item may cancel this dismissal before AppKit calls the completion.
+        ivars.panel.setIgnoresMouseEvents(true);
+        let target = self.target.clone();
+        let done = RcBlock::new(move || {
+            let ivars = target.ivars();
+            if ivars.hidden_at.get() == Some(started) {
+                target.order_out();
+            }
+        });
+        NSAnimationContext::beginGrouping();
+        let animation = NSAnimationContext::currentContext();
+        animation.setDuration(0.14);
+        animation.setCompletionHandler(Some(&done));
+        ivars.panel.animator().setAlphaValue(0.);
+        NSAnimationContext::endGrouping();
+    }
+
+    fn restore(&self) {
+        let ivars = self.target.ivars();
+        if ivars.hidden_at.take().is_some() {
+            ivars.panel.setAlphaValue(1.);
+            ivars.panel.setIgnoresMouseEvents(false);
         }
     }
 
-    #[expect(clippy::unused_self, reason = "other systems ask their icon")]
-    pub fn is_shown(&self, window: &Window) -> bool {
-        mac::ns_window(window).is_some_and(|ns| ns.isVisible())
-    }
-
-    /// Hiding the app, not only the window, hands the keyboard back to whoever had it.
-    #[expect(clippy::unused_self, reason = "other systems ask their icon")]
-    pub fn hide(&self, _window: &Window, cx: &App) {
-        cx.hide();
-    }
-
-    #[expect(clippy::unused_self, reason = "other systems ask their icon")]
     pub fn focused(&self, cx: &mut App) {
+        self.dismissal.take();
+        self.restore();
         stay_out_of_the_dock(cx);
     }
 
@@ -118,7 +185,6 @@ fn stay_out_of_the_dock(cx: &mut App) {
 }
 
 /// `AppKit` reports a move to GPUI from inside the call, so it has to wait until the app is free.
-/// Queued before `activate_window`, so the window is in place when it appears.
 fn move_window(cx: &App, act: impl FnOnce() + 'static) {
     cx.foreground_executor()
         .spawn(async move { act() })
@@ -165,7 +231,19 @@ fn dress(ns: &NSWindow, hanging: bool) {
     ns.setCollectionBehavior(behavior);
 }
 
+// A press on the status item can take focus from the panel before AppKit
+// delivers the click. Both timestamps use seconds since boot. A subsequent
+// press may open the panel immediately, even during a fast double click.
+fn should_open(visible: bool, pressed_at: Option<f64>, hidden_at: Option<f64>) -> bool {
+    match (pressed_at, hidden_at) {
+        (Some(press), Some(hide)) => press > hide,
+        _ => !visible,
+    }
+}
+
 struct Ivars {
+    panel: Retained<NSWindow>,
+    hidden_at: Cell<Option<f64>>,
     item: Retained<NSStatusItem>,
     cx: AsyncApp,
     window: AnyWindowHandle,
@@ -184,14 +262,20 @@ define_class!(
         fn clicked(&self, button: &NSStatusBarButton) {
             let mtm = self.mtm();
             let event = NSApplication::sharedApplication(mtm).currentEvent();
-            let secondary = event.is_some_and(|event| {
+            let secondary = event.as_ref().is_some_and(|event| {
                 event.r#type() == NSEventType::RightMouseDown
                     || event.modifierFlags().contains(NSEventModifierFlags::Control)
             });
             if secondary {
                 self.menu(mtm, button);
             } else {
-                self.report(Event::Toggle);
+                let ivars = self.ivars();
+                let pressed_at = event
+                    .filter(|event| event.r#type() == NSEventType::LeftMouseDown)
+                    .map(|event| event.timestamp());
+                // Resolve the click now, before handing off to GPUI.
+                let open = should_open(ivars.panel.isVisible(), pressed_at, ivars.hidden_at.get());
+                self.report(if open { Event::Show } else { Event::Hide });
             }
         }
 
@@ -208,13 +292,29 @@ define_class!(
 );
 
 impl Target {
+    fn order_out(&self) {
+        let app = NSApplication::sharedApplication(self.mtm());
+        if app.isActive() {
+            app.hide(None);
+        } else {
+            self.ivars().panel.orderOut(None);
+        }
+    }
+
     fn new(
         mtm: MainThreadMarker,
         item: Retained<NSStatusItem>,
+        panel: Retained<NSWindow>,
         cx: AsyncApp,
         window: AnyWindowHandle,
     ) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars { item, cx, window });
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            item,
+            panel,
+            hidden_at: Cell::new(None),
+            cx,
+            window,
+        });
         // SAFETY: NSObject's `init` has this signature.
         unsafe { msg_send![super(this), init] }
     }
@@ -258,5 +358,25 @@ impl Target {
             item.setTarget(Some(self));
             item
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_open;
+
+    #[test]
+    fn a_click_that_already_dismissed_the_panel_does_not_reopen_it() {
+        assert!(!should_open(true, Some(10.), None));
+        assert!(!should_open(false, Some(10.), Some(10.01)));
+        assert!(should_open(false, Some(10.02), Some(10.01)));
+        assert!(should_open(false, Some(10.), None));
+        assert!(should_open(false, None, Some(10.)));
+    }
+
+    #[test]
+    fn a_new_click_can_reopen_a_still_visible_fading_panel() {
+        assert!(!should_open(true, Some(10.), Some(10.01)));
+        assert!(should_open(true, Some(10.02), Some(10.01)));
     }
 }

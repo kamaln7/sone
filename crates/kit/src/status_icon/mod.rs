@@ -4,13 +4,13 @@
 //! This module holds what every system does alike. What differs is one `platform` file per system,
 //! whose `Icon` type offers:
 //!
-//! - `ENTER_LABEL`: the menu item that turns the mode on, `None` where the system has no support.
+//! - `SUPPORTED`: whether the system supports the mode.
 //! - `attach(window, cx)`: puts up the icon and its menu, takes the app off the Dock or taskbar and
 //!   restyles the window, without showing it. `None` when the system refuses.
 //! - `detach(window, cx)`: removes the icon and gives the window and the app back.
 //! - `spot()`: where the system has put the icon, `None` until it has a place.
-//! - `place(window, cx)`: moves the window beside the icon, before it is activated.
-//! - `is_shown(window)` and `hide(window, cx)`: the window on and off screen.
+//! - `show(cx)`: shows the window beside the icon without taking focus.
+//! - `hide(window, cx)`: takes the window off screen.
 //! - `focused(cx)`: the window got the keyboard, perhaps because the app was opened again.
 //!
 //! The icon and its menu report what the user did by calling `handle` with an [`Event`], outside
@@ -26,11 +26,12 @@ use crate::persist;
 #[cfg_attr(not(target_os = "macos"), path = "unsupported.rs")]
 mod platform;
 
+#[cfg(target_os = "macos")]
+mod indicator;
+
 use platform::Icon;
 
-/// The menu item that turns the mode on, `None` where there is none to offer.
-pub const ENTER_LABEL: Option<&str> = Icon::ENTER_LABEL;
-pub const SUPPORTED: bool = ENTER_LABEL.is_some();
+pub const SUPPORTED: bool = Icon::SUPPORTED;
 
 const PLACING_TRIES: u32 = 100;
 const PLACING_WAIT: Duration = Duration::from_millis(10);
@@ -49,7 +50,8 @@ impl Global for Active {}
 )]
 #[derive(Clone, Copy, Debug)]
 enum Event {
-    Toggle,
+    Show,
+    Hide,
     Leave,
     Quit,
 }
@@ -61,6 +63,14 @@ pub fn is_on(cx: &App) -> bool {
 
 fn icon(cx: &App) -> Option<Rc<Icon>> {
     cx.try_global::<Active>().map(|active| active.0.clone())
+}
+
+/// The same room or group, mute and volume as the remote, even when the panel is hidden.
+#[cfg(target_os = "macos")]
+pub fn update(cx: &App, current: Option<&crate::vm::Current>) {
+    if let Some(active) = cx.try_global::<Active>() {
+        active.0.update(indicator::Indicator::from(current));
+    }
 }
 
 /// Turns the mode on, leaving the window as it is, shown or not.
@@ -117,14 +127,11 @@ pub fn turn_off(window: &mut Window, cx: &mut App) {
     window.activate_window();
 }
 
-/// Brings the window up by the icon and gives it the keyboard.
-pub fn show(window: &mut Window, cx: &mut App) {
-    let Some(icon) = icon(cx) else {
-        return;
-    };
-    icon.place(window, cx);
-    cx.activate(true);
-    window.activate_window();
+/// Showing the remote leaves the front app and its keyboard focus alone.
+pub fn show(_window: &mut Window, cx: &mut App) {
+    if let Some(icon) = icon(cx) {
+        icon.show(cx);
+    }
 }
 
 /// Closing hides the window in this mode, and ends it, and so the app, otherwise.
@@ -163,10 +170,12 @@ pub fn reopen(cx: &mut App) {
 )]
 fn handle(event: Event, window: &mut Window, cx: &mut App) {
     match event {
-        Event::Toggle => match icon(cx) {
-            Some(icon) if icon.is_shown(window) => icon.hide(window, cx),
-            _ => show(window, cx),
-        },
+        Event::Show => show(window, cx),
+        Event::Hide => {
+            if let Some(icon) = icon(cx) {
+                icon.hide(window, cx);
+            }
+        }
         Event::Leave => turn_off(window, cx),
         Event::Quit => cx.quit(),
     }

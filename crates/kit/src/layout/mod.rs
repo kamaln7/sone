@@ -42,6 +42,7 @@ const INSET_PT: f64 = 14.;
 pub const SOUND_INSET: Pixels = pt(if MOBILE { INSET_PT } else { 0. });
 const READOUT_INSET: f64 = INSET_PT + 8.;
 pub const KNOB_WIDTH: f32 = if MOBILE { 26. } else { 18. };
+pub const KNOB_RADIUS: f32 = if MOBILE { 8. } else { 6. };
 const KNOB_HALF: f64 = KNOB_WIDTH as f64 / 2.;
 const RULER_PT: f64 = if MOBILE { 18. } else { 14. };
 const RULER_GAP: f64 = if MOBILE { 19. } else { 13. };
@@ -421,6 +422,7 @@ pub struct LevelLayout {
     pub numeral: Numeral,
     pub line: Bounds<Pixels>,
     pub ruler: Bounds<Pixels>,
+    pub tone: Option<Bounds<Pixels>>,
     pub mute: Bounds<Pixels>,
 }
 
@@ -474,6 +476,20 @@ pub fn level_layout(dw: Pixels, height: Pixels, drawing: Drawing) -> LevelLayout
     let width = (1.22 * n).round();
     let top = BODY_TOP + (body - 0.86 * n - INSET_PT) / 2.;
     let ruler_y = footer_top + LINE_H + RULER_GAP;
+    let mid = ruler_y + f64::from(TRACK_HEIGHT) / 2.;
+    // The Mac has a settings key in the title strip. Put sound opposite mute
+    // and leave a gap to the volume thumb even at the two ends of its travel.
+    let (tone, mute, left, right) = if cfg!(target_os = "macos") {
+        let side = 44.;
+        let edge = INSET_PT + EQ_GLYPH / 2. - side / 2.;
+        let key = |x| bounds_at(x, mid - side / 2., side, side);
+        let inset = edge + side + GUTTER_PT + KNOB_HALF;
+        (Some(key(edge)), key(dw - edge - side), inset, dw - inset)
+    } else {
+        let mute = bounds_at(dw - INSET_PT + EQ_PAD - EQ_W, mid - EQ_H / 2., EQ_W, EQ_H);
+        let left = INSET_PT + KNOB_HALF;
+        (None, mute, left, dw - left - EQ_GLYPH - EQ_GAP)
+    };
     let layout = LevelLayout {
         body: Body {
             top: pt(BODY_TOP),
@@ -491,18 +507,9 @@ pub fn level_layout(dw: Pixels, height: Pixels, drawing: Drawing) -> LevelLayout
             caption_top: pt(top + n + 2.),
         },
         line: bounds_at(INSET_PT, footer_top, dw - 2. * INSET_PT, LINE_H),
-        ruler: bounds_at(
-            INSET_PT + KNOB_HALF,
-            ruler_y,
-            dw - 2. * INSET_PT - 2. * KNOB_HALF - EQ_GLYPH - EQ_GAP,
-            RULER_PT,
-        ),
-        mute: bounds_at(
-            dw - INSET_PT + EQ_PAD - EQ_W,
-            ruler_y + (f64::from(TRACK_HEIGHT) - EQ_H) / 2.,
-            EQ_W,
-            EQ_H,
-        ),
+        ruler: bounds_at(left, ruler_y, right - left, RULER_PT),
+        tone,
+        mute,
     };
     #[cfg(target_os = "android")]
     let layout = android::stacked(layout, pt(dw), drawing);
@@ -567,35 +574,36 @@ pub fn drawn_buttons() -> DrawnButtons {
 pub struct TitleRow {
     pub header: Bounds<Pixels>,
     pub header_wide: Bounds<Pixels>,
-    pub equalizer: Bounds<Pixels>,
-    /// In the corner, on the systems where its menu has something to offer.
-    pub power: Option<Bounds<Pixels>>,
+    /// Settings on Mac, sound on the other platforms.
+    pub corner: Bounds<Pixels>,
 }
 
 #[must_use]
 pub fn title_row(width: Pixels, buttons: TitleButtons) -> TitleRow {
     let name_x = buttons.name_x();
-    let corner = f64::from(width) - LIGHTS_X + EQ_INK_INSET;
-    let key =
-        |glyph_right: f64| bounds_at(glyph_right + EQ_PAD - EQ_W, ROW_MID - EQ_H / 2., EQ_W, EQ_H);
-    let power = crate::status_icon::SUPPORTED.then(|| key(corner));
-    // The power button takes the corner, and the rest of the row ends one key short of it.
-    let glyph_right = if power.is_some() {
-        corner - EQ_W
+    let glyph_right = f64::from(width) - LIGHTS_X + EQ_INK_INSET;
+    let corner = if cfg!(target_os = "macos") {
+        let center = glyph_right - EQ_GLYPH / 2.;
+        let width = 42.;
+        bounds_at(center - width / 2., 0., width, TITLE_PT)
     } else {
-        corner
+        bounds_at(glyph_right + EQ_PAD - EQ_W, ROW_MID - EQ_H / 2., EQ_W, EQ_H)
     };
     let top = ROW_MID - HEADER_H / 2.;
+    let header = bounds_at(
+        name_x,
+        top,
+        f64::from(corner.left()) - 6. - name_x,
+        HEADER_H,
+    );
     TitleRow {
-        header: bounds_at(
-            name_x,
-            top,
-            glyph_right - EQ_GLYPH - EQ_GAP - name_x,
-            HEADER_H,
-        ),
-        header_wide: bounds_at(name_x, top, glyph_right - name_x, HEADER_H),
-        equalizer: key(glyph_right),
-        power,
+        header,
+        header_wide: if cfg!(target_os = "macos") {
+            header
+        } else {
+            bounds_at(name_x, top, glyph_right - name_x, HEADER_H)
+        },
+        corner,
     }
 }
 
@@ -637,6 +645,29 @@ mod tests {
 
     const PLAYBAR: ArtBounds = ArtBounds::new(9.0, 49.4, 151.0, 106.6);
     const ONE_SL: ArtBounds = ArtBounds::new(42.6, 26.0, 117.4, 130.0);
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_volume_slider_leaves_room_for_sound_and_mute() {
+        for width in 300_u16..=380 {
+            let m = metrics(window(f32::from(width), 420.));
+            let level = level_layout(
+                m.dw,
+                m.display,
+                Drawing {
+                    art: Art::Playbar,
+                    bounds: PLAYBAR,
+                },
+            );
+            let knob = px(KNOB_WIDTH / 2.);
+            let tone = level.tone.unwrap();
+            assert_eq!(tone.size, window(44., 44.));
+            assert!(level.ruler.left() - knob >= tone.right() + px(8.));
+            assert!(level.ruler.right() + knob + px(8.) <= level.mute.left());
+            assert_eq!(level.ruler.left(), m.dw - level.ruler.right());
+            assert!(level.ruler.size.width >= px(150.));
+        }
+    }
 
     #[rstest]
     #[case::minimum(300., 420., 63., 57., 70., 221.)]
@@ -748,7 +779,7 @@ mod tests {
         assert_eq!(full.art.visible.size.height.round(), px(58.));
         assert_eq!(full.art.visible.origin.x, px(22.));
         assert_eq!(numeral.right, m.dw - px(22.));
-        assert_eq!(mute.right() - px(6.), m.dw - px(14.));
+        assert_eq!(mute.center().x, m.dw - px(23.));
         assert!(mute.top() < ruler.top() && mute.bottom() > ruler.top() + px(4.));
         assert_eq!(ruler.origin.y, m.display - px(26.));
     }
@@ -851,7 +882,7 @@ mod tests {
         }
 
         #[test]
-        fn title_row_clears_the_buttons_and_the_equalizer(
+        fn title_row_clears_the_buttons_and_the_corner_key(
             w in 300u16..=380,
             (buttons, clear_of) in prop::sample::select(vec![
                 (TitleButtons::Overlaid, px(76.)),
@@ -861,21 +892,20 @@ mod tests {
         ) {
             let width = px(f32::from(w));
             let row = title_row(width, buttons);
-            let glyph_left = row.equalizer.left() + (row.equalizer.size.width - EQUALIZER_GLYPH) / 2.;
             prop_assert!(row.header.left() >= clear_of, "the name runs into the {buttons:?} buttons");
-            prop_assert!(row.header.right() + px(6.) <= row.equalizer.left());
-            if let Some(power) = row.power {
-                prop_assert!(row.equalizer.right() <= power.left());
-                prop_assert!(row.header_wide.right() <= power.left());
-                prop_assert!(power.right() <= width);
-            }
+            let corner = row.corner;
+            prop_assert!(row.header.right() + px(6.) <= corner.left());
+            prop_assert!(corner.right() <= width);
             prop_assert!(row.header.size.width >= px(140.), "{w}: header {}", row.header.size.width);
-            let corner = row.power.unwrap_or(row.equalizer);
             let ink_right = corner.left() + (corner.size.width + EQUALIZER_GLYPH) / 2.
                 - EQUALIZER_GLYPH / 24.;
             prop_assert!((ink_right - (width - px(14.))).abs() < px(0.01));
-            prop_assert_eq!(row.header_wide.right(), glyph_left + EQUALIZER_GLYPH);
-            prop_assert!(row.equalizer.top() >= px(0.) && row.equalizer.bottom() <= TITLE_STRIP);
+            if cfg!(target_os = "macos") {
+                prop_assert_eq!(row.header_wide, row.header);
+            } else {
+                prop_assert_eq!(row.header_wide.right(), corner.center().x + EQUALIZER_GLYPH / 2.);
+            }
+            prop_assert!(corner.top() >= px(0.) && corner.bottom() <= TITLE_STRIP);
         }
 
         #[test]

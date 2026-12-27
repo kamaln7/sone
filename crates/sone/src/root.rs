@@ -8,7 +8,7 @@ use gpui::{
 };
 use jiff::tz::TimeZone;
 use sone_kit::{
-    memory, persist,
+    memory, persist, status_icon,
     vm::{Intent, Vm},
 };
 use sone_screens::Screen;
@@ -155,6 +155,8 @@ impl Render for Root {
         };
         #[cfg(not(target_os = "ios"))]
         let vm = live_vm();
+        #[cfg(target_os = "macos")]
+        status_icon::update(cx, vm.current.as_ref());
         #[cfg(target_os = "ios")]
         let vm = self
             .demo
@@ -301,14 +303,14 @@ impl Live {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |root, window, cx| {
                 if let Content::Live(live) = &mut root.content {
-                    live.report_activity(window);
+                    live.report_activity(window, cx);
                 }
                 cx.notify();
             }),
-            cx.observe_window_visibility(window, |root, visibility, window, _| {
+            cx.observe_window_visibility(window, |root, visibility, window, cx| {
                 if let Content::Live(live) = &mut root.content {
                     live.visible = visibility == WindowVisibility::Visible;
-                    live.report_activity(window);
+                    live.report_activity(window, cx);
                 }
             }),
             cx.on_app_quit(|root, _| {
@@ -333,7 +335,7 @@ impl Live {
             _updates: updates,
             _subscriptions: subscriptions,
         };
-        live.report_activity(window);
+        live.report_activity(window, cx);
         live.arm(cx);
         live
     }
@@ -422,10 +424,11 @@ impl Live {
         log::info!("rooms: {}", rooms_read(&self.state));
     }
 
-    fn report_activity(&mut self, window: &Window) {
-        let activity = if !self.visible {
+    fn report_activity(&mut self, window: &Window, cx: &Context<Root>) {
+        // A visible status item still needs updates if speaker events fall back to polling.
+        let activity = if !self.visible && !status_icon::is_on(cx) {
             Activity::Hidden
-        } else if window.is_window_active() {
+        } else if self.visible && window.is_window_active() {
             Activity::Key
         } else {
             Activity::Visible
@@ -443,6 +446,13 @@ impl Live {
     }
 
     fn arm(&mut self, cx: &Context<Root>) {
+        // A hidden window may never render. Refresh the status item on the
+        // same changes that can update the readout, including overlay expiry.
+        #[cfg(target_os = "macos")]
+        if !self.visible && status_icon::is_on(cx) {
+            let vm = present(&self.state, &self.overlay, &self.ui, &self.now());
+            status_icon::update(cx, vm.current.as_ref());
+        }
         let now = Instant::now();
         let next = [self.overlay.next_deadline(), self.ui.next_deadline(now)]
             .into_iter()

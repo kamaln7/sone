@@ -8,7 +8,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use sone_kit::{
-    layout::{KNOB_WIDTH as CAP_W, MOBILE},
+    layout::{KNOB_RADIUS, KNOB_WIDTH as CAP_W, MOBILE},
     theme::Theme,
     vm::Gesture,
 };
@@ -483,7 +483,7 @@ impl Knob {
             .absolute()
             .w(px(CAP_W))
             .h(px(CAP_H))
-            .rounded(px(if MOBILE { 8. } else { 6. }))
+            .rounded(px(KNOB_RADIUS))
             .bg(gradient(top, bot))
             .shadow(shadows)
             .child(

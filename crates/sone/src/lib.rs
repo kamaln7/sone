@@ -76,7 +76,9 @@ fn menus(cx: &mut App) {
     cx.set_menus([Menu::new(APP_NAME).items([
         MenuItem::action(format!("About {APP_NAME}"), About),
         MenuItem::separator(),
-        MenuItem::action("Search Again", SearchAgain),
+        #[cfg(target_os = "macos")]
+        MenuItem::action("Settings…", sone_screens::Settings),
+        MenuItem::action("Rescan Network", SearchAgain),
         MenuItem::separator(),
         MenuItem::action(format!("Quit {APP_NAME}"), Quit),
     ])]);

@@ -466,6 +466,24 @@ fn a_fitting_title_keeps_the_rest_only_with_a_letter_of_it(#[case] title: &'stat
     );
 }
 
+#[cfg(target_os = "macos")]
+#[rstest]
+#[case::narrow((300., 420.))]
+#[case::normal((320., 470.))]
+#[case::wide((380., 600.))]
+fn room_title_stays_centered_when_sound_opens(#[case] window: (f32, f32)) {
+    let row = Area::in_window(title_row(px(window.0), TitleButtons::SYSTEM).header);
+    let title = |fixture: Fixture| {
+        let shot = Shot::take(&format!("title-{fixture}"), fixture.vm(), window);
+        shot.ink(row, solid(Theme::dark().ink)).unwrap()
+    };
+    let volume = title(Fixture::Tv);
+    let sound = title(Fixture::Sound);
+    assert_eq!(volume, sound);
+    assert!((f32::midpoint(sound.left, sound.right) - window.0 / 2.).abs() <= 1.);
+    assert!(sound.right - sound.left >= 78.);
+}
+
 #[rstest]
 #[case::smallest((300., 480.))]
 #[case::default_size((320., 540.))]

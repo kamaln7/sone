@@ -11,7 +11,7 @@ use gpui::{App, Window};
 pub enum Icon {}
 
 impl Icon {
-    pub const ENTER_LABEL: Option<&'static str> = None;
+    pub const SUPPORTED: bool = false;
 
     pub const fn attach(_window: &Window, _cx: &mut App) -> Option<Self> {
         None
@@ -25,11 +25,7 @@ impl Icon {
         match *self {}
     }
 
-    pub const fn place(&self, _window: &Window, _cx: &mut App) {
-        match *self {}
-    }
-
-    pub const fn is_shown(&self, _window: &Window) -> bool {
+    pub const fn show(&self, _cx: &mut App) {
         match *self {}
     }
 

@@ -6,7 +6,7 @@ Sone controls an existing Sonos system over your local network. It runs on iPhon
 
 1. Connect your iPhone to the same Wi-Fi network as your speakers.
 2. Open Sone and allow Local Network access. If you declined, open **Settings → Privacy & Security → Local Network** and turn on Sone.
-3. If no rooms appear, check that the speakers are powered on. Guest Wi-Fi may prevent devices from seeing each other. Switch to your home network and tap **Search Again**.
+3. If no rooms appear, check that the speakers are powered on. Guest Wi-Fi may prevent devices from seeing each other. Switch to your home network and tap **Rescan Network**.
 4. If you’re away from your speakers, tap **Try Demo** on the no-speakers screen. **Exit Demo** returns to your network. Demo controls don’t change your speakers.
 
 ## Control playback and sound

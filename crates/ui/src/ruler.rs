@@ -290,9 +290,18 @@ impl Zones {
         window: &mut Window,
     ) -> Self {
         let at = |zone: Bounds<Pixels>| Bounds::new(bounds.origin + zone.origin, zone.size);
+        // On Mac the sound and mute keys flank the track. Keep the gaps inert
+        // so a near miss cannot move the volume to either extreme.
+        let (left, width) = match track {
+            Some(track) if cfg!(target_os = "macos") => (
+                at(track).left() - px(CAP_W / 2.),
+                track.size.width + px(CAP_W),
+            ),
+            _ => (bounds.left(), bounds.size.width),
+        };
         let ruler = Bounds::new(
-            Point::new(bounds.left(), bounds.bottom() - RULER_ZONE),
-            gpui::size(bounds.size.width, RULER_ZONE),
+            Point::new(left, bounds.bottom() - RULER_ZONE),
+            gpui::size(width, RULER_ZONE),
         );
         Self {
             whole: window.insert_hitbox(bounds, HitboxBehavior::Normal),

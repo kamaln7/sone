@@ -206,7 +206,7 @@ fn keys(theme: &Theme, live: &Live) -> Vec<AnyElement> {
     column.push(
         key("search", Kind::Accent, column.x, column.y, span(4.), KEY)
             .icon(Icon::Retry)
-            .legend("SEARCH AGAIN")
+            .legend("RESCAN NETWORK")
             .on_press(nop),
     );
     column.y += KEY + G;

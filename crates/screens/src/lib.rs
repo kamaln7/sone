@@ -2,8 +2,9 @@ mod bindings;
 mod display;
 mod frame;
 mod keypad;
-mod menu;
 mod pages;
+#[cfg(target_os = "macos")]
+mod settings;
 mod text;
 mod title;
 mod tray;
@@ -15,7 +16,7 @@ use gpui::{
     Pixels, RenderOnce, Styled as _, Subscription, Window, div, point, size,
 };
 use sone_kit::{
-    layout::{MOBILE, TitleButtons, metrics, title_row},
+    layout::{MOBILE, TitleButtons, metrics},
     shell::MAX_SIZE,
     status_icon,
     theme::Theme,
@@ -23,6 +24,8 @@ use sone_kit::{
 };
 use sone_ui::{key::gradient, motion};
 
+#[cfg(target_os = "macos")]
+pub use bindings::Settings;
 pub use bindings::{KEY_CONTEXT, Quit, SearchAgain, bind_keys};
 
 use crate::{
@@ -83,17 +86,50 @@ impl RenderOnce for Screen {
         let emit = Emit::new(self.on_intent);
         let fade =
             motion::watch("page-fade", self.vm.page, window, cx).progress(PAGE_FADE, window, cx);
+        let in_menu_bar = status_icon::is_on(cx);
         let frame = Frame {
             vm: &self.vm,
             theme,
             at,
             emit: emit.clone(),
             // By a status icon the window has no title buttons to clear.
-            buttons: if status_icon::is_on(cx) {
+            buttons: if in_menu_bar {
                 TitleButtons::Outside
             } else {
                 title::buttons(window)
             },
+        };
+        keep_focus(&self.focus, window, cx);
+        let area = content(window);
+        let root = div()
+            .track_focus(&self.focus)
+            .key_context(bindings::context(in_menu_bar))
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .font_family(text::FAMILY)
+            .bg(gradient(theme.shell_top, theme.shell_bot))
+            .on_action(|_: &bindings::FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &bindings::FocusPrevious, window, cx| window.focus_prev(cx))
+            .on_action(|_: &bindings::CloseWindow, window, cx| status_icon::close(window, cx));
+        #[cfg(target_os = "macos")]
+        let (root, gear) = {
+            let state = settings::state(window, cx);
+            let toggle = state.clone();
+            let root =
+                root.on_action(move |_: &bindings::Settings, _, cx| settings::toggle(&toggle, cx));
+            if *state.read(cx) {
+                let card = settings::card(&frame, &state, window, cx);
+                let search = state.clone();
+                return root
+                    .on_action(move |_: &bindings::Back, _, cx| settings::toggle(&state, cx))
+                    .on_action(move |_: &bindings::SearchAgain, window, cx| {
+                        settings::toggle(&search, cx);
+                        emit.send(Intent::SearchAgain, window, cx);
+                    })
+                    .child(place(div(), area).child(card));
+            }
+            (root, settings::button(&frame, &state, false))
         };
         let mut children: Vec<AnyElement> = vec![
             title::strip(&frame).into_any_element(),
@@ -117,39 +153,18 @@ impl RenderOnce for Screen {
                 Some(title::edges(window.viewport_size()))
             }
         };
-        let menu = menu::open_state(window, cx);
-        if let Some(at) = title_row(frame.metrics().window.width, frame.buttons).power {
-            children.extend(menu::power(&menu, at, &theme, &emit, window, cx));
-        }
-        keep_focus(&self.focus, window, cx);
-        let root = div()
-            .track_focus(&self.focus)
-            .key_context(KEY_CONTEXT)
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .font_family(text::FAMILY)
-            .bg(gradient(theme.shell_top, theme.shell_bot))
-            // Escape puts the menu away before it means anything to the player.
-            .capture_action(move |_: &bindings::Back, _, cx| {
-                if *menu.read(cx) {
-                    menu::close(&menu, cx);
-                    cx.stop_propagation();
+        #[cfg(target_os = "macos")]
+        children.push(gear.into_any_element());
+        let root = root.on_action({
+            let emit = emit.clone();
+            move |_: &bindings::CommitEntry, window, cx| {
+                if entry {
+                    emit.send(Intent::CommitEntry, window, cx);
+                } else {
+                    cx.propagate();
                 }
-            })
-            .on_action(|_: &bindings::FocusNext, window, cx| window.focus_next(cx))
-            .on_action(|_: &bindings::FocusPrevious, window, cx| window.focus_prev(cx))
-            .on_action(|_: &bindings::CloseWindow, window, cx| status_icon::close(window, cx))
-            .on_action({
-                let emit = emit.clone();
-                move |_: &bindings::CommitEntry, window, cx| {
-                    if entry {
-                        emit.send(Intent::CommitEntry, window, cx);
-                    } else {
-                        cx.propagate();
-                    }
-                }
-            });
+            }
+        });
         #[cfg(target_os = "android")]
         let root = {
             let at_home = !entry && at.page.is_none();
@@ -164,7 +179,6 @@ impl RenderOnce for Screen {
                 }
             })
         };
-        let area = content(window);
         intents(root, &emit)
             .child(place(div(), area).children(children))
             .children(edges.into_iter().flatten())

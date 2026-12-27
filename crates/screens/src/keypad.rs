@@ -15,8 +15,8 @@ pub fn transport_row(frame: &Frame, y: Pixels) -> Vec<AnyElement> {
     if frame.vm.phase == Phase::NoneFound {
         let search = Key::new("search-again", Kind::Accent)
             .icon(Icon::Retry)
-            .legend("SEARCH AGAIN")
-            .tooltip("Search again")
+            .legend("RESCAN NETWORK")
+            .tooltip("Rescan Network")
             .on_press(frame.emit.press(Intent::SearchAgain));
         return vec![place(search, bounds(m.col_x(0), y, m.span(4), m.key)).into_any_element()];
     }

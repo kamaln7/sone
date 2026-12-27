@@ -22,10 +22,16 @@ pub enum Icon {
     Link,
     Retry,
     Tv,
+    Power,
+    Settings,
+    SettingsClose,
+    Back,
+    MenuBar,
     Equalizer,
     EqualizerTracks,
     EqualizerCaps,
     Spotify,
+    Github,
 }
 
 impl Icon {
@@ -59,10 +65,16 @@ impl Icon {
             Link => "link",
             Retry => "retry",
             Tv => "tv",
+            Power => "power",
+            Settings => "settings",
+            SettingsClose => "settings-close",
+            Back => "back",
+            MenuBar => "menu-bar",
             Equalizer => "equalizer",
             EqualizerTracks => "equalizer-tracks",
             EqualizerCaps => "equalizer-caps",
             Spotify => "spotify",
+            Github => "github",
         }
     }
 }

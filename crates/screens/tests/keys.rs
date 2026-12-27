@@ -126,6 +126,111 @@ fn page_key_and_escape(cx: &mut TestAppContext) {
     assert_eq!(log.take(), [Intent::TogglePage(Page::Sound), Intent::Back]);
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn settings_suspends_remote_keys_and_returns_to_the_sound_page(cx: &mut TestAppContext) {
+    let (log, view, cx) = open_vm(cx, Fixture::Sound.vm());
+    tap(cx, "cmd-,");
+    cx.simulate_keystrokes("m up s");
+    tap(cx, "escape");
+    assert_eq!(log.take(), []);
+    assert_eq!(
+        view.read_with(cx, |harness, _| harness.vm.page),
+        Page::Sound
+    );
+    tap(cx, "m");
+    assert_eq!(log.take(), [Intent::ToggleMute]);
+    tap(cx, "cmd-,");
+    tap(cx, "cmd-r");
+    tap(cx, "m");
+    assert_eq!(log.take(), [Intent::SearchAgain, Intent::ToggleMute]);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn the_far_side_of_the_rescan_row_still_works(cx: &mut TestAppContext) {
+    use gpui::{point, px};
+    let (log, cx) = open(cx, Fixture::Main);
+    cx.simulate_resize(MIN_SIZE);
+    tap(cx, "cmd-,");
+    let actions = cx.debug_bounds("settings-actions").unwrap();
+    let far_side = point(actions.right() - px(20.), actions.top() + px(23.));
+    cx.simulate_click(far_side, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(log.take(), [Intent::SearchAgain]);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn settings_github_icon_opens_the_sone_repository(cx: &mut TestAppContext) {
+    let (log, cx) = open(cx, Fixture::Main);
+    cx.simulate_resize(MIN_SIZE);
+    tap(cx, "cmd-,");
+    let version = cx.debug_bounds("settings-version").unwrap();
+    let link = cx.debug_bounds("settings-github").unwrap();
+    let actions = cx.debug_bounds("settings-actions").unwrap();
+    assert_eq!(version.center().y, link.center().y);
+    assert!(version.right() < link.left());
+    assert!(link.bottom() < actions.top());
+    assert_eq!(actions.bottom(), MIN_SIZE.height - sone_kit::layout::MARGIN);
+    cx.simulate_click(link.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/markovejnovic/sone")
+    );
+    assert_eq!(log.take(), []);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn the_menu_bar_switch_stays_aligned_in_a_single_row(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, cx) = open(cx, Fixture::Main);
+    tap(cx, "cmd-,");
+    for width in 300_u16..=380 {
+        let width = px(f32::from(width));
+        cx.simulate_resize(size(width, MIN_SIZE.height));
+        cx.run_until_parked();
+        let menu = cx.debug_bounds("menu-bar-switch").unwrap();
+        let group = cx.debug_bounds("settings-preferences").unwrap();
+        assert_eq!(menu.center().y, group.center().y);
+        assert_eq!(menu.right(), width - px(24.));
+        assert_eq!(menu.size, size(px(40.), px(22.)));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn near_misses_beside_the_mac_volume_slider_do_nothing(cx: &mut TestAppContext) {
+    use gpui::{point, px};
+
+    let (log, cx) = open(cx, Fixture::Main);
+    cx.simulate_resize(sone_kit::shell::DEFAULT_SIZE);
+    cx.run_until_parked();
+    let mut click = |x, y| {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(61., 259.);
+    click(259., 259.);
+    assert_eq!(log.take(), []);
+    click(285., 259.);
+    click(35., 259.);
+    assert_eq!(
+        log.take(),
+        [Intent::ToggleMute, Intent::TogglePage(Page::Sound)]
+    );
+    click(98., 19.);
+    assert_eq!(log.take(), [Intent::Back]);
+    click(298., 19.);
+    click(160., 259.);
+    click(298., 19.);
+    assert_eq!(log.take(), []);
+    click(160., 259.);
+    assert_eq!(log.take(), [Intent::VolumeStep(VolumeStep(1))]);
+}
+
 #[gpui::test]
 fn room_keys_step_and_jump(cx: &mut TestAppContext) {
     let (log, cx) = open(cx, Fixture::Main);

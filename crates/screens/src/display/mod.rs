@@ -66,16 +66,40 @@ pub fn display(frame: &Frame, window: &Window) -> Div {
         (Phase::Discovering, _) => face.children(searching(frame, Search::Listening, &row, window)),
         (Phase::NoneFound, _) => face.children(searching(frame, Search::Gave, &row, window)),
         (Phase::Ready, Some(current)) => {
+            #[cfg(target_os = "macos")]
+            let (row, back) = {
+                let mut row = row;
+                // Reserve the same space on both pages, even when the back key is hidden.
+                let at = bounds(row.header.left() - px(10.), px(0.), px(30.), TITLE_STRIP);
+                row.header = Bounds::from_corners(
+                    point(at.right(), row.header.top()),
+                    row.header.bottom_right(),
+                );
+                let back = (frame.page() == Some(Page::Sound)).then(|| {
+                    let key = Key::new("back-from-sound", Kind::Glyph { open: false })
+                        .icon(Icon::Back)
+                        .icon_size(EQUALIZER_GLYPH)
+                        .tooltip("Back to volume (S)")
+                        .on_press(frame.emit.press(Intent::Back))
+                        .pl(px(4.))
+                        .pt(px(4.))
+                        .size_full();
+                    place(div(), at).occlude().child(key)
+                });
+                (row, back)
+            };
+            #[cfg(target_os = "macos")]
+            let face = face.children(back);
             let header = room_header(frame, current, &row, window);
             let body = frame
                 .page()
                 .is_none()
                 .then(|| body(frame).children(readout(frame, current, window)));
             let face = face.child(header).children(body);
-            if frame.at.inline_sound.is_some() {
+            if cfg!(target_os = "macos") || frame.at.inline_sound.is_some() {
                 face
             } else {
-                face.child(equalizer(frame, current, row.equalizer))
+                face.child(equalizer(frame, current, row.corner))
             }
         }
     }
@@ -116,6 +140,7 @@ fn room_header(frame: &Frame, current: &Current, row: &TitleRow, window: &Window
     });
     header::Header {
         name: current.name.clone(),
+        center_x: cfg!(target_os = "macos").then_some(frame.metrics().window.width / 2.),
         others: text::others(current.with.as_ref()),
         size: px(NAME_SIZE),
         line_height: px(NAME_LINE),
@@ -140,11 +165,12 @@ fn readout(frame: &Frame, current: &Current, window: &Window) -> Vec<AnyElement>
         numeral,
         line,
         ruler,
+        tone,
         mute,
         ..
     } = level_layout(frame.metrics().dw, frame.at.display, current.art.into());
     let entry = current.volume.entry.is_some();
-    vec![
+    let mut controls = vec![
         picture(current, art).into_any_element(),
         numeral_and_caption(
             frame.metrics().dw,
@@ -170,7 +196,11 @@ fn readout(frame: &Frame, current: &Current, window: &Window) -> Vec<AnyElement>
             .into_any_element(),
         volume_input(frame, current, track(ruler), &numeral),
         mute_button(frame, current, mute),
-    ]
+    ];
+    if let Some(at) = tone {
+        controls.push(equalizer(frame, current, at));
+    }
+    controls
 }
 
 fn mute_button(frame: &Frame, current: &Current, bounds: Bounds<Pixels>) -> AnyElement {
@@ -374,47 +404,6 @@ fn typed_volume(typed: &SharedString, numeral: &Numeral, theme: &Theme, window: 
         )
 }
 
-pub fn name(
-    room: &SharedString,
-    others: Option<&SharedString>,
-    width: Pixels,
-    size: Pixels,
-    line_height: Pixels,
-    theme: &Theme,
-    window: &Window,
-) -> Div {
-    let others = others.map(others_text);
-    let others_w = others.as_ref().map_or(px(0.), |others| {
-        text::prose_width(&[(others, FontWeight::MEDIUM)], size, window).ceil()
-    });
-    let room = text::fit(room, width - others_w, size, FontWeight::SEMIBOLD, window);
-    div()
-        .flex()
-        .min_w(px(0.))
-        .whitespace_nowrap()
-        .text_size(size)
-        .line_height(line_height)
-        .child(
-            div()
-                .min_w(px(0.))
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.ink)
-                .child(room),
-        )
-        .children(others.map(|others| {
-            div()
-                .flex_none()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.ink_2)
-                .child(others)
-        }))
-}
-
-pub fn others_text(others: &SharedString) -> SharedString {
-    format!(" {others}").into()
-}
-
 fn now_playing(line: &Line, width: Pixels, theme: &Theme, window: &Window) -> Div {
     const SIZE: f32 = 13.;
     const TAG_GAP: f32 = 6.;
@@ -520,6 +509,7 @@ fn searching(frame: &Frame, search: Search, row: &TitleRow, window: &Window) -> 
     };
     let header = header::Header {
         name: title.into(),
+        center_x: None,
         others: None,
         size: px(NAME_SIZE),
         line_height: px(NAME_LINE),

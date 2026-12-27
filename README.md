@@ -30,6 +30,17 @@ You'll need a Mac with Apple silicon running macOS 14 or later.
 
 <!-- TODO Add the Mac App Store link when Sone is listed. -->
 
+Click the gear at the top right or press **⌘,** to open Settings. Turn on **Show in Menu Bar**
+to move Sone out of the Dock. A slash through the speaker means the selected room or group
+is muted. The bar beside it shows the volume. Hover for the percentage.
+
+Click the icon to open the remote while keeping keyboard focus in your current app.
+Click inside the remote to use Sone’s keyboard shortcuts. Press **Esc**, click outside,
+or click the icon again to hide it. Turn the setting off to return to the Dock.
+
+The button to the left of the volume slider opens the sound controls. Click the back arrow or
+press **S** to return to volume.
+
 ### Windows
 
 You'll need 64-bit Windows 10 or 11. Download `Sone-windows.exe` from
@@ -67,7 +78,7 @@ Connect to the same network as your speakers. Open Sone and allow local
 network access if prompted. Select a room and drag the volume slider.
 
 If no rooms appear, check that you're on your home Wi-Fi and select
-**Search Again**. Guest networks can block speaker discovery.
+**Rescan Network**. Guest networks can block speaker discovery.
 
 ## Build from source
 

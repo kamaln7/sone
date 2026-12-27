@@ -8,7 +8,7 @@ use gpui::{
 };
 use jiff::tz::TimeZone;
 use sone_kit::{
-    memory, persist,
+    memory, persist, status_icon,
     vm::{Intent, Vm},
 };
 use sone_screens::Screen;
@@ -26,6 +26,8 @@ use crate::{
 
 pub struct Root {
     focus: FocusHandle,
+    #[cfg(target_os = "macos")]
+    _indicator: Subscription,
     content: Content,
     #[cfg(target_vendor = "apple")]
     demo: Option<Box<crate::demo::Demo>>,
@@ -76,6 +78,16 @@ impl Root {
         };
         Self {
             focus,
+            // A hidden panel may never render. Use the same room as the panel, even in demo mode.
+            #[cfg(target_os = "macos")]
+            _indicator: cx.observe_self(|root, cx| {
+                if let Content::Live(live) = &root.content
+                    && !live.visible
+                    && status_icon::is_on(cx)
+                {
+                    status_icon::update(cx, root.vm().current.as_ref());
+                }
+            }),
             content,
             #[cfg(target_vendor = "apple")]
             demo: None,
@@ -83,6 +95,17 @@ impl Root {
             drawn: false,
             quit: None,
             settle: None,
+        }
+    }
+
+    fn vm(&self) -> Vm {
+        #[cfg(target_vendor = "apple")]
+        if let Some(demo) = &self.demo {
+            return demo.vm();
+        }
+        match &self.content {
+            Content::Fixture(vm) => vm.as_ref().clone(),
+            Content::Live(live) => present(&live.state, &live.overlay, &live.ui, &live.now()),
         }
     }
 
@@ -149,17 +172,9 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let live_vm = || match &self.content {
-            Content::Fixture(vm) => vm.as_ref().clone(),
-            Content::Live(live) => present(&live.state, &live.overlay, &live.ui, &live.now()),
-        };
-        #[cfg(not(target_vendor = "apple"))]
-        let vm = live_vm();
-        #[cfg(target_vendor = "apple")]
-        let vm = self
-            .demo
-            .as_deref()
-            .map_or_else(live_vm, crate::demo::Demo::vm);
+        let vm = self.vm();
+        #[cfg(target_os = "macos")]
+        status_icon::update(cx, vm.current.as_ref());
         #[cfg(target_vendor = "apple")]
         let preview = self.demo.is_some();
         #[cfg(target_os = "ios")]
@@ -320,14 +335,14 @@ impl Live {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |root, window, cx| {
                 if let Content::Live(live) = &mut root.content {
-                    live.report_activity(window);
+                    live.report_activity(window, cx);
                 }
                 cx.notify();
             }),
-            cx.observe_window_visibility(window, |root, visibility, window, _| {
+            cx.observe_window_visibility(window, |root, visibility, window, cx| {
                 if let Content::Live(live) = &mut root.content {
                     live.visible = visibility == WindowVisibility::Visible;
-                    live.report_activity(window);
+                    live.report_activity(window, cx);
                 }
             }),
             cx.on_app_quit(|root, _| {
@@ -344,14 +359,15 @@ impl Live {
             ui: UiState::new(remembered, timing.started),
             zone: TimeZone::system(),
             activity: None,
-            visible: true,
+            // A window that waits in the menu bar starts out unseen.
+            visible: window.visibility().is_visible(),
             trace: timing.trace,
             trace_ready: timing.trace.then_some(timing.started),
             timer: None,
             _updates: updates,
             _subscriptions: subscriptions,
         };
-        live.report_activity(window);
+        live.report_activity(window, cx);
         live.arm(cx);
         live
     }
@@ -440,10 +456,11 @@ impl Live {
         log::info!("rooms: {}", rooms_read(&self.state));
     }
 
-    fn report_activity(&mut self, window: &Window) {
-        let activity = if !self.visible {
+    fn report_activity(&mut self, window: &Window, cx: &Context<Root>) {
+        // A visible status item still needs updates if speaker events fall back to polling.
+        let activity = if !self.visible && !status_icon::is_on(cx) {
             Activity::Hidden
-        } else if window.is_window_active() {
+        } else if self.visible && window.is_window_active() {
             Activity::Key
         } else {
             Activity::Visible

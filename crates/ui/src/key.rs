@@ -21,6 +21,8 @@ use crate::{
 };
 
 const RELEASE: Duration = Duration::from_millis(90);
+/// Between a glyph and the legend beside it.
+pub const LEGEND_GAP: Pixels = px(7.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -236,15 +238,32 @@ impl RenderOnce for Key {
         } else {
             face.shadows.clone()
         };
-        let element = self
+        let mut element = self
             .base
             .id(self.id.clone())
             .flex_none()
             .rounded(self.kind.radius())
-            .bg(face.fill)
-            .shadow(shadows)
-            .children(label)
             .when_some(self.tooltip, |key, text| key.tooltip(Tooltip::text(text)));
+        // Icon buttons keep a compact highlight. Custom rows use the full key face.
+        let compact = cfg!(target_os = "macos") && matches!(self.kind, Kind::Glyph { .. });
+        if compact && let Some(label) = label {
+            let glyph = label
+                .flex_none()
+                .p(px(3.))
+                .rounded(px(6.))
+                .bg(face.fill)
+                .shadow(shadows)
+                .when_some(hover, |glyph, fill| {
+                    glyph.group_hover("glyph-key", |style| style.bg(fill))
+                });
+            element = element.group("glyph-key").child(glyph);
+        } else {
+            element = element
+                .bg(face.fill)
+                .shadow(shadows)
+                .children(label)
+                .when_some(hover, |key, fill| key.hover(move |style| style.bg(fill)));
+        }
         let Some(press) = press else {
             return element;
         };
@@ -252,7 +271,6 @@ impl RenderOnce for Key {
             .tab_index(0)
             .cursor_pointer()
             .focus_visible(move |style| style.shadow(focus_ring))
-            .when_some(hover, |key, fill| key.hover(move |style| style.bg(fill)))
             .on_mouse_down(MouseButton::Left, {
                 let press = press.clone();
                 move |_, window, cx| {
@@ -307,7 +325,7 @@ impl Key {
                 Some(if self.stacked {
                     row.flex_col().gap(px(5.))
                 } else {
-                    row.flex_row().gap(px(7.))
+                    row.flex_row().gap(LEGEND_GAP)
                 })
             }
         }

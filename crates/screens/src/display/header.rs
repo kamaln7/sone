@@ -8,11 +8,7 @@ use sone_ui::{
     tooltip::Tooltip,
 };
 
-use crate::{
-    display::{name, others_text},
-    frame::place,
-    text,
-};
+use crate::{frame::place, text};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
@@ -25,6 +21,7 @@ const GAP_BETWEEN_FLAGS: f32 = 7.;
 
 pub struct Header<'a> {
     pub name: SharedString,
+    pub center_x: Option<Pixels>,
     pub others: Option<SharedString>,
     pub size: Pixels,
     pub line_height: Pixels,
@@ -42,7 +39,25 @@ impl Header<'_> {
             .iter()
             .map(|flag| text::caps_width(flag.into_str(), Caps::Flag, window).ceil())
             .collect();
-        let kept = self.fitting(bounds.size.width, status, &widths, window);
+        let others = self
+            .others
+            .as_ref()
+            .map(|s| SharedString::from(format!(" {s}")));
+        let members = others.as_ref().map_or(px(0.), |s| {
+            text::prose_width(&[(s, FontWeight::MEDIUM)], self.size, window).ceil()
+        });
+        let name = if self.center_x.is_some() || !widths.is_empty() {
+            text::prose_width(&[(&self.name, FontWeight::SEMIBOLD)], self.size, window)
+        } else {
+            px(0.)
+        };
+        let kept = text::flags_that_fit(
+            f32::from(bounds.size.width),
+            f32::from(name),
+            f32::from(members),
+            f32::from(status),
+            &widths.iter().copied().map(f32::from).collect::<Vec<_>>(),
+        );
         let last_gap = if kept > 0 && self.status.is_none() {
             px(GAP_BETWEEN_FLAGS)
         } else {
@@ -53,7 +68,20 @@ impl Header<'_> {
             .map(|width| *width + px(GAP_BETWEEN_FLAGS))
             .sum::<Pixels>()
             - last_gap;
-        let name_w = bounds.size.width - px(GAP_AFTER_NAME) - status - flags_w;
+        let available = bounds.size.width - px(GAP_AFTER_NAME) - status - flags_w;
+        let mut room_w = available - members;
+        if self.center_x.is_some() {
+            room_w = room_w.max(name.min(px(text::NAME_KEEPS))).min(available);
+        }
+        let room = text::fit(&self.name, room_w, self.size, FontWeight::SEMIBOLD, window);
+        let mut title = self.title(room, others, theme);
+        if let Some(center) = self.center_x {
+            // Center in the window, stopping short of the back key and status labels.
+            let width = name.ceil() + members;
+            let inset = (center - bounds.left() - width / 2.)
+                .clamp(px(0.), (available - width).max(px(0.)));
+            title = title.ml(inset).relative().top(px(0.5));
+        }
         let flags = self.flags[..kept]
             .iter()
             .rev()
@@ -62,18 +90,7 @@ impl Header<'_> {
             .flex()
             .items_center()
             .gap(px(GAP_AFTER_NAME))
-            .child(
-                name(
-                    &self.name,
-                    self.others.as_ref(),
-                    name_w,
-                    self.size,
-                    self.line_height,
-                    theme,
-                    window,
-                )
-                .flex_1(),
-            )
+            .child(title)
             .child(
                 div()
                     .flex_none()
@@ -89,33 +106,33 @@ impl Header<'_> {
             )
     }
 
-    fn fitting(
-        &self,
-        available: Pixels,
-        status: Pixels,
-        widths: &[Pixels],
-        window: &Window,
-    ) -> usize {
-        if widths.is_empty() {
-            return 0;
-        }
-        let name = text::prose_width(&[(&self.name, FontWeight::SEMIBOLD)], self.size, window);
-        let members = self.others.as_ref().map_or(px(0.), |others| {
-            text::prose_width(
-                &[(&others_text(others), FontWeight::MEDIUM)],
-                self.size,
-                window,
+    fn title(&self, room: SharedString, others: Option<SharedString>, theme: &Theme) -> Div {
+        let label = |primary| {
+            if primary {
+                div().flex_none()
+            } else {
+                div().min_w(px(0.)).truncate()
+            }
+        };
+        div()
+            .flex_1()
+            .flex()
+            .min_w(px(0.))
+            .whitespace_nowrap()
+            .text_size(self.size)
+            .line_height(self.line_height)
+            .child(
+                label(self.center_x.is_some())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.ink)
+                    .child(room),
             )
-            .ceil()
-        });
-        let widths: Vec<f32> = widths.iter().copied().map(f32::from).collect();
-        text::flags_that_fit(
-            f32::from(available),
-            f32::from(name),
-            f32::from(members),
-            f32::from(status),
-            &widths,
-        )
+            .children(others.map(|others| {
+                label(self.center_x.is_none())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.ink_2)
+                    .child(others)
+            }))
     }
 }
 

@@ -480,11 +480,17 @@ impl Actor {
     }
 
     pub fn set_activity(&mut self, activity: Activity, now: Instant) {
-        let forward = activity > self.activity;
+        let previous = self.activity;
         self.activity = activity;
         self.poll.set_activity(activity, now);
-        if !forward || self.check_route(now) != Route::Same {
+        if activity <= previous || self.check_route(now) != Route::Same {
             return;
+        }
+        // Let this turn's tick retry only if the household is still missing.
+        if previous == Activity::Hidden
+            && let Some(retry) = &mut self.search_retry
+        {
+            *retry = now;
         }
         if self.phase != Phase::Ready || self.events == Events::Polling {
             return;

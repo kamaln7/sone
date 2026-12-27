@@ -8,6 +8,7 @@ use derive_more::Display;
 use log::{debug, info, warn};
 
 use super::{Actor, Purpose};
+use crate::command::Activity;
 use crate::household::discover::Discovery;
 use crate::household::io::{JobError, Lane, Outcome, Work};
 use crate::household::watch::Route;
@@ -19,10 +20,11 @@ use crate::wire::topology::Topology;
 const DESCRIBE_WAIT: Duration = Duration::from_secs(1);
 /// Between asks of a player that refused the connection, while the search lasts.
 const REFUSED_RETRY: Duration = Duration::from_millis(500);
-/// Quick at first, for a network that was only just not there, then ever rarer.
+const VISIBLE_RETRY_LIMIT: Duration = Duration::from_secs(5);
+/// Only back off beyond five seconds while the window is hidden.
 const SEARCH_RETRY: [Duration; 5] = [
     Duration::from_secs(1),
-    Duration::from_secs(5),
+    VISIBLE_RETRY_LIMIT,
     Duration::from_secs(30),
     Duration::from_mins(2),
     Duration::from_mins(10),
@@ -244,7 +246,7 @@ impl Actor {
         self.discovery = None;
         self.candidates.clear();
         self.refused = None;
-        let wait = search_retry_after(self.failed_searches);
+        let wait = search_retry_after(self.failed_searches, self.activity);
         self.failed_searches = self.failed_searches.saturating_add(1);
         self.search_retry = Some(now + wait);
         if self.phase == Phase::Ready {
@@ -307,8 +309,12 @@ impl Actor {
     }
 }
 
-fn search_retry_after(failed: usize) -> Duration {
-    SEARCH_RETRY[failed.min(SEARCH_RETRY.len() - 1)]
+fn search_retry_after(failed: usize, activity: Activity) -> Duration {
+    let wait = SEARCH_RETRY[failed.min(SEARCH_RETRY.len() - 1)];
+    match activity {
+        Activity::Hidden => wait,
+        Activity::Visible | Activity::Key => wait.min(VISIBLE_RETRY_LIMIT),
+    }
 }
 
 fn local_ip_towards(player: SocketAddrV4) -> std::io::Result<Ipv4Addr> {
@@ -327,15 +333,71 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::household::{gena::Gena, io::Pool};
+    use crate::{Config, StartError, Writes};
+
+    fn offline() -> Result<Actor, StartError> {
+        let (msgs, _inbox) = flume::unbounded();
+        let (updates, _published) = flume::unbounded();
+        let mut config = Config::new(Writes::DryRun);
+        config
+            .seeds
+            .push(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1400));
+        let gena = Gena::start(0, &config.seeds, msgs.clone())?;
+        let pool = Pool::start(config.writes, &msgs)?;
+        Ok(Actor::new(config, msgs, updates, pool, gena))
+    }
 
     #[rstest]
-    #[case::first(0, 1)]
-    #[case::second(1, 5)]
-    #[case::third(2, 30)]
-    #[case::fourth(3, 120)]
-    #[case::fifth(4, 600)]
-    #[case::stays_at_ten_minutes(40, 600)]
-    fn searches_back_off_to_ten_minutes(#[case] failed: usize, #[case] wait_s: u64) {
-        assert_eq!(search_retry_after(failed), Duration::from_secs(wait_s));
+    #[case::first(0, 1, 1)]
+    #[case::second(1, 5, 5)]
+    #[case::third(2, 5, 30)]
+    #[case::fourth(3, 5, 120)]
+    #[case::fifth(4, 5, 600)]
+    #[case::later(40, 5, 600)]
+    fn search_backoff_depends_on_visibility(
+        #[case] failed: usize,
+        #[case] visible: u64,
+        #[case] hidden: u64,
+    ) {
+        for activity in [Activity::Key, Activity::Visible] {
+            assert_eq!(
+                search_retry_after(failed, activity),
+                Duration::from_secs(visible)
+            );
+        }
+        assert_eq!(
+            search_retry_after(failed, Activity::Hidden),
+            Duration::from_secs(hidden)
+        );
+    }
+
+    #[rstest]
+    fn showing_a_hidden_window_brings_a_pending_retry_forward(
+        #[values(Activity::Visible, Activity::Key)] activity: Activity,
+    ) -> Result<(), StartError> {
+        let mut actor = offline()?;
+        let now = Instant::now();
+        actor.set_activity(Activity::Hidden, now);
+        actor.failed_searches = 4;
+        actor.search_failed(now);
+        assert_eq!(actor.search_retry, Some(now + Duration::from_mins(10)));
+        let shown = now + Duration::from_secs(1);
+        actor.set_activity(activity, shown);
+        assert_eq!(actor.search_retry, Some(shown));
+        Ok(())
+    }
+
+    #[test]
+    fn changing_focus_does_not_restart_discovery() -> Result<(), StartError> {
+        let mut actor = offline()?;
+        let now = Instant::now();
+        actor.set_activity(Activity::Hidden, now);
+        actor.set_activity(Activity::Visible, now);
+        assert_eq!(actor.search_retry, None);
+        actor.search_failed(now);
+        actor.set_activity(Activity::Key, now);
+        assert_eq!(actor.search_retry, Some(now + Duration::from_secs(1)));
+        Ok(())
     }
 }

@@ -527,7 +527,6 @@ fn pointer<T: Ranged>(feel: Feel<T>, fraction: f32) -> impl IntoElement {
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds: Bounds<Pixels>, hitbox, window, _| {
             let groove = Groove::of::<T>(bounds, fraction);
-            #[cfg(any(target_os = "android", test))]
             window.on_mouse_event({
                 let (feel, hitbox) = (feel.clone(), hitbox.clone());
                 move |event: &gpui::TouchDragEvent, phase, window, cx| {
@@ -595,7 +594,6 @@ impl Groove {
 }
 
 impl<T: Ranged> Feel<T> {
-    #[cfg(any(target_os = "android", test))]
     fn touch(
         &self,
         event: &gpui::TouchDragEvent,

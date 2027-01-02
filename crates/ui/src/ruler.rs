@@ -347,7 +347,6 @@ impl Zones {
             window.set_cursor_style(CursorStyle::ResizeUpDown, numeral);
         }
         let zones = Rc::new(self);
-        #[cfg(any(target_os = "android", test))]
         window.on_mouse_event({
             let (wiring, zones) = (wiring.clone(), zones.clone());
             move |event: &gpui::TouchDragEvent, phase, window, cx| {
@@ -399,7 +398,6 @@ fn points(volume: Volume) -> f32 {
 }
 
 impl Wiring {
-    #[cfg(any(target_os = "android", test))]
     fn touch(
         &self,
         event: &gpui::TouchDragEvent,

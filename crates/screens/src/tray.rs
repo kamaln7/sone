@@ -274,14 +274,19 @@ fn outline(face: gpui::Div, first: bool, last: bool) -> gpui::Div {
 
 fn plate(frame: &Frame, item: &Item, first: bool, last: bool, lit: bool) -> gpui::Div {
     let t = frame.theme;
-    let rest = if item.raised {
-        gradient(
+    let (top, bottom) = if item.raised {
+        (
             t.key_hover_top.blend(t.key_hi.opacity(0.75)),
             t.key_down_bot,
         )
     } else {
-        gradient(t.key_top, t.shell_bot.blend(t.plate))
+        (t.key_top, t.shell_bot.blend(t.plate))
     };
+    // Soften the gradient without changing the card's average brightness.
+    let rest = gradient(
+        top.blend(bottom.opacity(0.1)),
+        bottom.blend(top.opacity(0.1)),
+    );
     let edge = if lit {
         t.acc_top
     } else if item.raised {

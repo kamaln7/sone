@@ -35,9 +35,6 @@ use crate::{
 
 const PAGE_FADE: Duration = Duration::from_millis(120);
 
-#[cfg(target_os = "ios")]
-pub const FOOTER_HEIGHT: Pixels = gpui::px(44.);
-
 #[derive(derive_more::Debug, IntoElement)]
 pub struct Screen {
     vm: Vm,
@@ -45,6 +42,9 @@ pub struct Screen {
     focus: FocusHandle,
     #[debug(skip)]
     on_intent: OnIntent,
+    #[cfg(target_os = "ios")]
+    #[debug(skip)]
+    demo_button: Option<AnyElement>,
 }
 
 impl Screen {
@@ -58,7 +58,16 @@ impl Screen {
             vm,
             focus,
             on_intent: Rc::new(on_intent),
+            #[cfg(target_os = "ios")]
+            demo_button: None,
         }
+    }
+
+    #[cfg(target_os = "ios")]
+    #[must_use]
+    pub fn with_demo_button(mut self, button: Option<impl IntoElement>) -> Self {
+        self.demo_button = button.map(IntoElement::into_any_element);
+        self
     }
 }
 
@@ -79,10 +88,34 @@ impl Screen {
     }
 }
 
+#[cfg(target_os = "ios")]
+fn demo_row(
+    mut area: Bounds<Pixels>,
+    button: Option<AnyElement>,
+) -> (Bounds<Pixels>, Option<gpui::Div>) {
+    let demo = button.map(|button| {
+        let height = gpui::px(44.);
+        area.size.height -= height;
+        div()
+            .absolute()
+            .top(area.bottom())
+            .left(area.left())
+            .w(area.size.width)
+            .h(height)
+            .flex()
+            .justify_center()
+            .child(button)
+    });
+    (area, demo)
+}
+
 impl RenderOnce for Screen {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.global::<Theme>();
-        let at = arrange(content(window, &self.vm).size, &self.vm);
+        let area = content(window, &self.vm);
+        #[cfg(target_os = "ios")]
+        let (area, demo) = demo_row(area, self.demo_button);
+        let at = arrange(area.size, &self.vm);
         let emit = Emit::new(self.on_intent);
         let fade =
             motion::watch("page-fade", self.vm.page, window, cx).progress(PAGE_FADE, window, cx);
@@ -100,7 +133,6 @@ impl RenderOnce for Screen {
             },
         };
         keep_focus(&self.focus, window, cx);
-        let area = content(window, &self.vm);
         let root = div()
             .track_focus(&self.focus)
             .key_context(bindings::context(in_menu_bar))
@@ -131,18 +163,8 @@ impl RenderOnce for Screen {
             }
             (root, settings::button(&frame, &state, false))
         };
-        let mut children: Vec<AnyElement> = vec![
-            title::strip(&frame).into_any_element(),
-            display::display(&frame, window).into_any_element(),
-        ];
-        children.extend(tray::tray(&frame, window, cx));
-        children.extend(keypad::transport_row(&frame, at.transport_y));
-        if let (Some(open), Some(current)) = (at.page, frame.current()) {
-            children.push(pages::page(&frame, current, open.page, &open.layout, fade));
-        }
-        if let (Some(layout), Some(current)) = (at.inline_sound, frame.current()) {
-            children.push(pages::page(&frame, current, Page::Sound, &layout, 1.));
-        }
+        let drag = tray::drag::state(window, cx);
+        let mut children = controls(&frame, fade, &drag, window, cx);
         let entry = frame
             .current()
             .is_some_and(|current| current.volume.entry.is_some());
@@ -179,10 +201,35 @@ impl RenderOnce for Screen {
                 }
             })
         };
-        intents(root, &emit)
+        #[cfg(target_os = "ios")]
+        let root = root.children(demo);
+        intents(root, &emit, drag)
             .child(place(div(), area).children(children))
             .children(edges.into_iter().flatten())
     }
+}
+
+fn controls(
+    frame: &Frame,
+    fade: f32,
+    drag: &tray::drag::State,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let at = frame.at;
+    let mut children: Vec<AnyElement> = vec![
+        title::strip(frame).into_any_element(),
+        display::display(frame, window).into_any_element(),
+    ];
+    children.extend(tray::tray(frame, drag, window, cx));
+    children.extend(keypad::transport_row(frame, at.transport_y));
+    if let (Some(open), Some(current)) = (at.page, frame.current()) {
+        children.push(pages::page(frame, current, open.page, &open.layout, fade));
+    }
+    if let (Some(layout), Some(current)) = (at.inline_sound, frame.current()) {
+        children.push(pages::page(frame, current, Page::Sound, &layout, 1.));
+    }
+    children
 }
 
 /// Where the controls go: all of a phone's screen, and the middle of a window that Windows or
@@ -190,8 +237,6 @@ impl RenderOnce for Screen {
 fn content(window: &Window, vm: &Vm) -> Bounds<Pixels> {
     let inset = window.insets().effective();
     let viewport = window.viewport_size();
-    #[cfg(target_os = "ios")]
-    let viewport = size(viewport.width, viewport.height - FOOTER_HEIGHT);
     let room = size(
         viewport.width - inset.left - inset.right,
         viewport.height - inset.top - inset.bottom,
@@ -226,11 +271,23 @@ fn keep_focus(root: &FocusHandle, window: &mut Window, cx: &mut App) {
     }
 }
 
-fn intents(root: gpui::Div, emit: &Emit) -> gpui::Div {
+fn intents(root: gpui::Div, emit: &Emit, drag: tray::drag::State) -> gpui::Div {
     fn on<A: gpui::Action + Intends>(root: gpui::Div, emit: &Emit) -> gpui::Div {
         let emit = emit.clone();
         root.on_action(move |action: &A, window, cx| emit.send(action.intent(), window, cx))
     }
+    let cancel = drag.clone();
+    let root = root
+        .capture_action(move |_: &bindings::Back, _, cx| {
+            if tray::drag::cancel(&cancel, cx) {
+                cx.stop_propagation();
+            }
+        })
+        .capture_action(move |_: &bindings::CloseWindow, _, cx| {
+            if tray::drag::cancel(&drag, cx) {
+                cx.stop_propagation();
+            }
+        });
     let root = on::<bindings::PlayPause>(root, emit);
     let root = on::<bindings::PauseAll>(root, emit);
     let root = on::<bindings::VolumeUp>(root, emit);

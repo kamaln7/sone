@@ -724,7 +724,7 @@ fn legends(sheet: &mut Column, theme: &Theme) {
     let roles: [(&str, Caps, Hsla); 6] = [
         ("LOUDNESS", Caps::KeyLong, theme.ink_2),
         ("SURROUND LEVEL", Caps::Fader, theme.ink_2),
-        ("GROUP VOLUME", Caps::Caption, theme.ink_2),
+        ("OFFLINE", Caps::Caption, theme.ink_2),
         ("SPOTIFY", Caps::Tag, theme.ink_2),
         ("HOME THEATRE", Caps::Print, theme.print),
         ("MUTE", Caps::Key, theme.ink),

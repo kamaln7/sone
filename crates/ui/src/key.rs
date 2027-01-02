@@ -257,9 +257,13 @@ impl RenderOnce for Key {
             .id(self.id.clone())
             .flex_none()
             .rounded(self.kind.radius())
-            .when_some(self.tooltip, |key, text| key.tooltip(Tooltip::text(text)));
+            .when_some(self.tooltip, |key, text| {
+                #[cfg(target_os = "ios")]
+                let key = key.role(gpui::Role::Button).aria_label(text.clone());
+                key.tooltip(Tooltip::text(text))
+            });
         // Icon buttons keep a compact highlight. Custom rows use the full key face.
-        let compact = cfg!(target_os = "macos") && matches!(self.kind, Kind::Glyph { .. });
+        let compact = cfg!(target_vendor = "apple") && matches!(self.kind, Kind::Glyph { .. });
         if compact && let Some(label) = label {
             let glyph = label
                 .flex_none()

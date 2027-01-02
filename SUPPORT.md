@@ -13,7 +13,9 @@ Sone controls an existing Sonos system over your local network. It runs on iPhon
 
 Select a room, then drag the slider to change its volume. Select the speaker beside the slider to mute or unmute. For grouped rooms, check the group label before adjusting volume.
 
-To play the same music in several rooms, tap a room, then tap the chain button on the others. Grouped rooms appear together, each with its own volume slider. Tap a lit chain to take that room out of the group. Hold a room to mute it.
+To play the same music in two rooms, drag the six-dot strip on one room card onto the other. If only one room is playing, either direction keeps its music. If both are playing, drop onto the room whose music you want to keep. The joined cards each have a volume slider. The main slider adjusts the whole group.
+
+To take a room out, pull its card up or down by the same strip. You can also tap the link between two cards to separate them. Hold the speaker picture to mute that room.
 
 To adjust sound, select the sliders at the top right on iPhone or to the left of the volume slider on Mac. The available settings depend on your speakers. A TV input, for example, may offer speech enhancement but no pause button. Use mute to silence it.
 

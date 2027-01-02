@@ -118,7 +118,9 @@ pub fn glide<K: Clone + PartialEq + 'static, T: Mix>(
             stamp: stamp.clone(),
             from: glide.from.mix(glide.to, t),
             to,
-            since: Some(now(cx)),
+            // An immediate placement (e.g. following the pointer) is already
+            // finished when a later animation reads the last visible position.
+            since: (!duration.is_zero()).then(|| now(cx)),
         };
     } else if glide.to != to {
         glide.to = to;

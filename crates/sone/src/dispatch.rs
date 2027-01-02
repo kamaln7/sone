@@ -2,12 +2,12 @@ use std::time::Instant;
 
 use sone_kit::vm::{Control, Digit, Direction, Gesture, Intent, Page, RoomKey};
 use sone_sonos::{
-    Actions, Command, ControlKey, Eq, HouseholdState, Notice, Overlay, Room, RoomId, Shown, Source,
-    Target, TransportOp, Volume, VolumeChange, VolumeStep,
+    Actions, Command, ControlKey, Eq, HouseholdState, MembershipChange, Notice, Overlay, Room,
+    RoomId, Shown, Source, Target, TransportOp, Volume, VolumeChange, VolumeStep,
 };
 
 use crate::{
-    here::{Here, current_room, is_offline},
+    here::{Here, current_room, is_offline, plays, tray_group},
     present::{Now, room_key, rooms, unpausable},
     ui_state::{Burst, Entry, UiState},
 };
@@ -39,6 +39,8 @@ pub fn dispatch(intent: Intent, desk: Desk<'_>) -> Vec<Command> {
         Intent::DeleteDigit => delete_digit(desk.ui, at),
         Intent::StartEntry => desk.ui.entry = Some(Entry::new(at)),
         Intent::ToggleMember(key) => return desk.toggle_member(&key),
+        Intent::JoinRoom { room, to } => return desk.join_room(&room, &to),
+        Intent::LeaveRoom(room) => return desk.leave_room(&room),
         Intent::ToggleAll => return desk.toggle_all(),
         Intent::RoomVolume(key, gesture) => return desk.room_volume(&key, gesture),
         Intent::RoomVolumeStep(key, by) => return desk.step_room_volume(&key, by),
@@ -131,32 +133,97 @@ impl<'a> Desk<'a> {
         let Some(here) = Here::current(self.state, self.ui).filter(|here| !here.offline()) else {
             return Vec::new();
         };
-        let Some(room) =
-            answering(self.state, key).filter(|room| !self.state.membership.contains_key(&room.id))
-        else {
+        let Some(room) = answering(self.state, key) else {
             return Vec::new();
         };
-        let room = room.id.clone();
-        if !here.holds(&room) {
-            return vec![Command::Join {
-                room,
-                to: here.id(),
-            }];
+        if tray_group(self.state, &here.room.id) == tray_group(self.state, &room.id) {
+            self.leave_room(key)
+        } else {
+            self.join_room(key, &room_key(&here.room.id))
         }
-        if !here.grouped() {
+    }
+
+    fn join_room(self, room: &RoomKey, to: &RoomKey) -> Vec<Command> {
+        let state = self.state;
+        let (Some(room), Some(to)) = (answering(state, room), answering(state, to)) else {
+            return Vec::new();
+        };
+        let target = tray_group(state, &to.id);
+        let source_group = tray_group(state, &room.id);
+        if source_group == target {
             return Vec::new();
         }
-        // The selection stays with the rooms still playing together.
-        self.ui.selected = Some(here.id());
-        if room == here.room.id {
-            let lead = here.coordinator();
-            self.ui.selected = if lead == room {
-                here.others.first().map(|other| other.id.clone())
-            } else {
-                Some(lead)
-            };
+        // Joining a playing coordinator to a stopped room replaces its
+        // stream with silence. Bring the idle rooms to the music instead.
+        // Dragging a follower still moves just that room out of its group.
+        let source = Here::of(state, room);
+        let splitting = state.membership.get(target) == Some(&MembershipChange::Leaving);
+        let restoring = splitting && source.holds(target);
+        let keep_playing = source.playing() && (splitting || !plays(state, target));
+        if !state.membership.contains_key(&room.id)
+            && *source_group == room.id
+            && (restoring || keep_playing)
+        {
+            let idle = state
+                .rooms
+                .iter()
+                .filter(|r| tray_group(state, &r.id) == target);
+            if idle.clone().any(is_offline) {
+                return Vec::new();
+            }
+            select(self.ui, Some(room));
+            return idle
+                .map(|idle| Command::Join {
+                    room: idle.id.clone(),
+                    to: room.id.clone(),
+                })
+                .collect();
         }
-        vec![Command::Leave { room }]
+        select(self.ui, Some(to));
+        vec![Command::Join {
+            room: room.id.clone(),
+            to: target.clone(),
+        }]
+    }
+
+    fn leave_room(self, key: &RoomKey) -> Vec<Command> {
+        let state = self.state;
+        let Some(room) = answering(state, key) else {
+            return Vec::new();
+        };
+        let lead = tray_group(state, &room.id);
+        let mut others = state
+            .rooms
+            .iter()
+            .filter(|other| other.id != room.id && tray_group(state, &other.id) == lead);
+        let Some(first) = others.next() else {
+            return Vec::new();
+        };
+        // Keep the selection with the rooms still playing together.
+        if current_room(state, self.ui).is_some_and(|selected| selected.id == room.id) {
+            select(
+                self.ui,
+                if *lead == room.id {
+                    Some(first)
+                } else {
+                    state.room(lead)
+                },
+            );
+        }
+        // Pulling either end of a pair apart can undo an unconfirmed join.
+        let moving = if *lead == room.id
+            && others.next().is_none()
+            && matches!(
+                state.membership.get(&first.id),
+                Some(MembershipChange::Joining { .. })
+            ) {
+            first
+        } else {
+            room
+        };
+        vec![Command::Leave {
+            room: moving.id.clone(),
+        }]
     }
 
     fn toggle_all(self) -> Vec<Command> {
@@ -164,6 +231,24 @@ impl<'a> Desk<'a> {
             return Vec::new();
         };
         if !self.state.rooms.iter().all(|room| here.holds(&room.id)) {
+            // A remembered selection can be idle when another room is playing.
+            let mut playing = self.state.groups.iter().filter(|group| {
+                group
+                    .transport
+                    .as_ref()
+                    .is_some_and(sone_sonos::Transport::is_playing)
+            });
+            if !here.playing()
+                && let Some(group) = playing.next()
+                && playing.next().is_none()
+                && let Some(lead) = self.state.room(&group.coordinator)
+                && !is_offline(lead)
+            {
+                select(self.ui, Some(lead));
+                return vec![Command::GroupAll {
+                    to: lead.id.clone(),
+                }];
+            }
             return vec![Command::GroupAll { to: here.id() }];
         }
         // Each group's coordinator keeps playing, so the selection stays on it.
@@ -884,11 +969,100 @@ mod tests {
         assert_eq!(ui.message(at.instant).map(AsRef::as_ref), Some(message));
     }
 
+    #[test]
+    fn drop_selects_the_receiver_and_skips_unavailable_or_already_joined_rooms() {
+        let at = now();
+        let mut overlay = Overlay::default();
+        let mut ui = ui(BEDROOM, &at);
+        let join = Intent::JoinRoom {
+            room: key(KITCHEN),
+            to: key(LIVING_ROOM),
+        };
+        let mut drop_on = |state: &HouseholdState| {
+            dispatch(join.clone(), desk(state, &mut overlay, &mut ui, &at))
+        };
+        assert_eq!(drop_on(&grouped()), []);
+        let mut state = household();
+        state.membership.insert(
+            id(KITCHEN),
+            MembershipChange::Joining {
+                to: id(LIVING_ROOM),
+            },
+        );
+        assert_eq!(drop_on(&state), []);
+        state.membership.clear();
+        state.rooms[1].reach = Reach::Unreachable { since: noon() };
+        assert_eq!(drop_on(&state), []);
+        assert_eq!(ui.selected, Some(id(BEDROOM)));
+        assert_eq!(
+            dispatch(join, desk(&household(), &mut overlay, &mut ui, &at)),
+            [Command::Join {
+                room: id(KITCHEN),
+                to: id(LIVING_ROOM)
+            }]
+        );
+        assert_eq!(ui.selected, Some(id(LIVING_ROOM)));
+    }
+
+    #[test]
+    fn quick_regroup_uses_the_cards_even_before_the_speaker_confirms() {
+        let mut state = grouped();
+        state
+            .membership
+            .insert(id(KITCHEN), MembershipChange::Leaving);
+        for (room, to) in [(KITCHEN, LIVING_ROOM), (LIVING_ROOM, KITCHEN)] {
+            let drop = Intent::JoinRoom {
+                room: key(room),
+                to: key(to),
+            };
+            assert_eq!(
+                run(&state, LIVING_ROOM, vec![drop]),
+                [Command::Join {
+                    room: id(KITCHEN),
+                    to: id(LIVING_ROOM)
+                }]
+            );
+        }
+        let mut state = household();
+        state.membership.insert(
+            id(KITCHEN),
+            MembershipChange::Joining {
+                to: id(LIVING_ROOM),
+            },
+        );
+        assert_eq!(
+            run(&state, LIVING_ROOM, vec![Intent::LeaveRoom(key(KITCHEN))]),
+            [Command::Leave { room: id(KITCHEN) }]
+        );
+    }
+
+    #[test]
+    fn quick_regroup_preserves_the_music_when_the_leader_was_pulled_out() {
+        let mut state = grouped();
+        state
+            .membership
+            .insert(id(LIVING_ROOM), MembershipChange::Leaving);
+        let drop = Intent::JoinRoom {
+            room: key(KITCHEN),
+            to: key(LIVING_ROOM),
+        };
+        assert_eq!(
+            run(&state, KITCHEN, vec![drop]),
+            [Command::Join {
+                room: id(LIVING_ROOM),
+                to: id(KITCHEN)
+            }]
+        );
+    }
+
     fn key(raw: &str) -> RoomKey {
         room_key(&id(raw))
     }
 
     #[rstest]
+    #[case::detached_is_never_rejoined(household(), Intent::LeaveRoom(key(KITCHEN)), vec![])]
+    #[case::no_self_drop(household(), Intent::JoinRoom { room: key(KITCHEN), to: key(KITCHEN) }, vec![])]
+    #[case::moving_one_room(grouped(), Intent::JoinRoom { room: key(KITCHEN), to: key(BEDROOM) }, vec![Command::Join { room: id(KITCHEN), to: id(BEDROOM) }])]
     #[case::adds_the_room(grouped(), Intent::ToggleMember(key(BEDROOM)), vec![Command::Join { room: id(BEDROOM), to: id(LIVING_ROOM) }])]
     #[case::takes_the_room_out(grouped(), Intent::ToggleMember(key(KITCHEN)), vec![Command::Leave { room: id(KITCHEN) }])]
     #[case::alone_stays_alone(household(), Intent::ToggleMember(key(LIVING_ROOM)), vec![])]
@@ -905,6 +1079,8 @@ mod tests {
     }
 
     #[rstest]
+    #[case::pull_the_lead_out(LIVING_ROOM, Intent::LeaveRoom(key(LIVING_ROOM)), KITCHEN)]
+    #[case::another_group_changes(BEDROOM, Intent::LeaveRoom(key(LIVING_ROOM)), BEDROOM)]
     #[case::the_lead_leaves(LIVING_ROOM, Intent::ToggleMember(key(LIVING_ROOM)), KITCHEN)]
     #[case::a_follower_leaves(KITCHEN, Intent::ToggleMember(key(KITCHEN)), LIVING_ROOM)]
     #[case::another_room_leaves(LIVING_ROOM, Intent::ToggleMember(key(KITCHEN)), LIVING_ROOM)]

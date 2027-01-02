@@ -374,9 +374,29 @@ mod tests {
         demo.vm()
             .tray
             .into_iter()
-            .filter(|key| key.link.is_some_and(|link| link.on))
+            .filter(|key| key.group.is_some())
             .map(|key| key.name.to_string())
             .collect()
+    }
+
+    #[test]
+    fn dragging_a_room_preserves_the_receivers_music_and_its_volume_on_separation() {
+        let mut demo = Demo::new();
+        let initial = demo.vm().current;
+        let kitchen = room_key(&scenes::id(scenes::KITCHEN));
+        let living = room_key(&scenes::id(LIVING_ROOM));
+        demo.input(Intent::RoomAt(0));
+        demo.input(Intent::JoinRoom {
+            room: kitchen.clone(),
+            to: living.clone(),
+        });
+        assert_eq!(linked(&demo), ["Kitchen", "Living Room"]);
+        let group = demo.vm().current.unwrap();
+        assert_eq!(group.room, living);
+        assert_eq!(group.line, initial.as_ref().unwrap().line);
+        demo.input(Intent::LeaveRoom(kitchen));
+        assert_eq!(demo.vm().current, initial);
+        assert_eq!(linked(&demo), Vec::<String>::new());
     }
 
     fn room_volumes(demo: &Demo) -> Vec<u8> {

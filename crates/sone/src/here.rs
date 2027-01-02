@@ -1,6 +1,6 @@
 use sone_sonos::{
-    ControlKey, Group, HouseholdState, Reach, Rendering, Room, RoomId, Source, SurroundTarget,
-    Target, Transport, Volume,
+    ControlKey, Group, HouseholdState, MembershipChange, Reach, Rendering, Room, RoomId, Source,
+    SurroundTarget, Target, Transport, Volume,
 };
 
 use crate::ui_state::UiState;
@@ -20,6 +20,31 @@ pub fn plays(state: &HouseholdState, room: &RoomId) -> bool {
         .group_of(room)
         .and_then(|group| group.transport.as_ref())
         .is_some_and(Transport::is_playing)
+}
+
+/// The group visible on the cards, including moves still waiting for Sonos.
+/// A departing coordinator leaves its other members together.
+pub fn tray_group<'a>(state: &'a HouseholdState, room: &'a RoomId) -> &'a RoomId {
+    let mut current = room;
+    for _ in 0..=state.membership.len() {
+        match state.membership.get(current) {
+            Some(MembershipChange::Leaving) => return current,
+            Some(MembershipChange::Joining { to }) => current = to,
+            None => {
+                return state
+                    .group_of(current)
+                    .and_then(|group| {
+                        group
+                            .members
+                            .iter()
+                            .find(|id| !state.membership.contains_key(*id))
+                    })
+                    .unwrap_or(current);
+            }
+        }
+    }
+    // A cycle has no stable destination.
+    room
 }
 
 #[derive(Debug)]

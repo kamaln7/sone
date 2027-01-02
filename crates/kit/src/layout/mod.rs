@@ -16,7 +16,12 @@ pub use android::inline_sound;
 
 const MARGIN_PT: f64 = 12.;
 const GUTTER_PT: f64 = 8.;
-const TITLE_PT: f64 = 38.;
+const IOS_KEY: f64 = 44.;
+const TITLE_PT: f64 = if cfg!(target_os = "ios") {
+    IOS_KEY
+} else {
+    38.
+};
 const DISPLAY_GAP_PT: f64 = 10.;
 const TRAY_GAP_PT: f64 = 12.;
 const DISPLAY_MIN_PT: f64 = 172.;
@@ -37,12 +42,8 @@ pub const TRAY_GAP: Pixels = pt(TRAY_GAP_PT);
 pub const DISPLAY_MIN: Pixels = pt(DISPLAY_MIN_PT);
 pub const FADER: Pixels = pt(FADER_PT);
 pub const TILE_STRIP: Pixels = pt(STRIP_PT);
-const ROW_PT: f64 = if MOBILE { 44. } else { 32. };
-const CHIP_PT: f64 = if MOBILE { 60. } else { 49. };
-/// A room's row in the card of the selected group, and its button outside it, before either is
-/// stretched to fill the section.
-pub const GROUP_ROW: Pixels = pt(ROW_PT);
-pub const ROOM_CHIP: Pixels = pt(CHIP_PT);
+/// Only this strip at the top of a card starts a room drag.
+pub const ROOM_GRIP: Pixels = pt(if MOBILE { 36. } else { 28. });
 pub const BRACKET_ROW_GAP: Pixels = pt(BRACKET_ROW_PT);
 pub const BALANCE_PAD: Pixels = pt(BALANCE_PAD_PT);
 pub const CAPTION_BOX: Pixels = pt(CAPTION_PT);
@@ -129,13 +130,14 @@ pub const fn tile_rows(rooms: usize) -> usize {
 /// The height the room tiles need, which goes by how many rooms there are and nothing else, so that
 /// selecting or grouping one never changes the window.
 ///
-/// The tallest case is every room but one in the selected group, above the last one's button.
+/// Reserve the same space for linked and separate rooms. Additional rows share
+/// the spare headroom, so opening a large system doesn't squeeze out the display.
 fn room_section(col: f64, rooms: usize) -> f64 {
-    let floor = nominal_tray(col) + STRIP_PT;
-    if rooms < 3 {
-        return floor;
+    let row = nominal_tray(col) + STRIP_PT;
+    if rooms < 2 {
+        return row;
     }
-    floor.max(count(rooms - 1) * ROW_PT + GUTTER_PT + CHIP_PT)
+    count(tile_rows(rooms)) * row + if MOBILE { 36. } else { 25. }
 }
 
 /// The height the rooms add to a window. It depends on the width alone, not on the height, so that
@@ -655,6 +657,32 @@ pub struct TitleRow {
     pub corner: Bounds<Pixels>,
 }
 
+/// The privacy key stays available during discovery, when there's no tone key.
+#[cfg(any(target_os = "ios", test))]
+#[must_use]
+pub fn ios_title_row(width: Pixels) -> (TitleRow, Bounds<Pixels>) {
+    let right = f64::from(width);
+    let key = |x| bounds_at(x, 0., IOS_KEY, IOS_KEY);
+    let header = |end: f64| {
+        bounds_at(
+            LIGHTS_X,
+            (IOS_KEY - HEADER_H) / 2.,
+            end - LIGHTS_X - 6.,
+            HEADER_H,
+        )
+    };
+    let privacy = right - IOS_KEY;
+    let sound = privacy - IOS_KEY;
+    (
+        TitleRow {
+            header: header(sound),
+            header_wide: header(privacy),
+            corner: key(sound),
+        },
+        key(privacy),
+    )
+}
+
 #[must_use]
 pub fn title_row(width: Pixels, buttons: TitleButtons) -> TitleRow {
     let name_x = buttons.name_x();
@@ -722,6 +750,20 @@ mod tests {
 
     const PLAYBAR: ArtBounds = ArtBounds::new(9.0, 49.4, 151.0, 106.6);
     const ONE_SL: ArtBounds = ArtBounds::new(42.6, 26.0, 117.4, 130.0);
+
+    #[test]
+    fn ios_title_leaves_two_independent_touch_targets() {
+        for width in [320., 375., 390., 430.] {
+            let (row, privacy) = ios_title_row(px(width));
+            assert_eq!(privacy.size, size(px(44.), px(44.)));
+            assert_eq!(row.corner.size, privacy.size);
+            assert_eq!(privacy.right(), px(width));
+            assert_eq!(row.corner.right(), privacy.left());
+            assert_eq!(row.header.center().y, privacy.center().y);
+            assert!(row.header.right() + px(6.) <= row.corner.left());
+            assert!(row.header_wide.right() + px(6.) <= privacy.left());
+        }
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
@@ -823,7 +865,10 @@ mod tests {
 
     #[rstest]
     #[case::one(1, 96.)]
+    #[case::two(2, 121.)]
     #[case::three(3, 121.)]
+    #[case::four(4, 121.)]
+    #[case::five(5, 217.)]
     #[case::six(6, 217.)]
     fn rooms_need_the_same_height_however_they_are_grouped(
         #[case] rooms: usize,
